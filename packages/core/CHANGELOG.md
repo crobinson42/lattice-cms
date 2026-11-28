@@ -1,5 +1,13 @@
 # @latticecms/core
 
+## 0.10.1
+
+### Patch Changes
+
+- [#25](https://github.com/crobinson42/lattice-cms/pull/25) [`15dd4fa`](https://github.com/crobinson42/lattice-cms/commit/15dd4fa24f582062821e2ec23e87239899bde99b) Thanks [@crobinson42](https://github.com/crobinson42)! - `Where` costs TypeScript less to check, and its types are unchanged. Core's own check drops from 533k type instantiations to 458k.
+
+- [#25](https://github.com/crobinson42/lattice-cms/pull/25) [`fc30962`](https://github.com/crobinson42/lattice-cms/commit/fc30962409b68597fac8007597c9d9b3ac5fd274) Thanks [@crobinson42](https://github.com/crobinson42)! - The npm package includes `CHANGELOG.md`, so a release's migration steps come with it.
+
 ## 0.10.0
 
 ### Minor Changes
