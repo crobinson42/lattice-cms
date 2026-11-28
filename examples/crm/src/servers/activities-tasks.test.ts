@@ -62,20 +62,8 @@ describe.each(backends)('activities and tasks on $name', (backend) => {
       });
     });
 
-    it('has no generated create: it is FORBIDDEN', async () => {
-      const { ann } = setup();
-
-      const result = await asResult(
-        ann.activities.create({
-          kind: 'note',
-          body: 'Hi',
-          occurredAt,
-          companyId: 'c1',
-          authorId: 'u2',
-        }),
-      );
-
-      expect(result).toMatchObject({ ok: false, error: { code: 'FORBIDDEN' } });
+    it('has no generated create', () => {
+      expect(setup().ann.activities).not.toHaveProperty('create');
     });
 
     it('only the author changes or deletes one; to another member it is NOT_FOUND', async () => {

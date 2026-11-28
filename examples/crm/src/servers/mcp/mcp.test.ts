@@ -105,8 +105,7 @@ describe.each(backends)('MCP at /mcp on $name', (backend) => {
           'update',
           'delete',
         ].map((action) => `tasks_${action}`),
-        // Memberships' and organizations' writes are refused for every
-        // caller, so not tools.
+        // Memberships and organizations expose only reads.
         ...['memberships', 'organizations'].flatMap((slug) =>
           ['find', 'count', 'countBy', 'get'].map(
             (action) => `${slug}_${action}`,

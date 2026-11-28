@@ -61,6 +61,7 @@ export const crm = framework({
     // Any member reads the timeline. Only the author changes or removes an
     // activity, as a filter: another member's is NOT_FOUND. No create: log
     // is the only way in, so the author is always the caller.
+    operations: ['find', 'count', 'countBy', 'get', 'update', 'delete'],
     access: {
       read: anyone,
       update: ({ actor }) => ({ authorId: { eq: actor.userId } }),
@@ -76,8 +77,8 @@ export const crm = framework({
     // A member reads the memberships of the organization it acts in: its
     // team, for a team list or an owner picker. Support reads every one.
     // An organization switcher uses /auth organizations instead, since /rpc
-    // needs an organization first. No create, update or delete: only
-    // trusted code writes them.
+    // needs an organization first. Only trusted code writes them.
+    operations: ['find', 'count', 'countBy', 'get'],
     access: {
       read: ({ actor }) =>
         'support' in actor
@@ -87,7 +88,8 @@ export const crm = framework({
   })
   .collection(Organizations, {
     // A member reads the organization it acts in, and support every one.
-    // No create, update or delete: only trusted code writes them.
+    // Only trusted code writes them.
+    operations: ['find', 'count', 'countBy', 'get'],
     access: {
       read: ({ actor }) =>
         'support' in actor ? true : { id: { eq: actor.organizationId } },
