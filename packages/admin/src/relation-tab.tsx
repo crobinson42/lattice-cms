@@ -114,7 +114,6 @@ function useAllLinks(relation: Relation, id: string): Loaded {
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
   const list = relation.list;
   useEffect(() => {
-    if (list === undefined) return;
     let current = true;
     const load = async () => {
       const all: Record<string, unknown>[] = [];
@@ -362,7 +361,7 @@ export function RelationTab({
   const list = relation.list;
   const { data, error, isLoading } = useCall(list, {
     id,
-    populate: list?.expand ?? [],
+    populate: list.expand,
     ...(after === undefined ? {} : { after }),
   });
   const page = pageOf(data);

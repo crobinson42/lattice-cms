@@ -3,14 +3,21 @@ import type { JsonSchema } from '@ts-pf/docs';
 import type { Catalog, Procedure } from './catalog.js';
 import { type Field, fieldsOf, propertiesOf, resolve } from './schema.js';
 
-/** A generated operation: find, count, get, create, update or delete. */
+/**
+ * A generated operation. A collection exposes those its app lists (0048), so
+ * any may be missing.
+ */
 type Operation = Exclude<LatticeMeta['operation'], 'list' | 'set' | 'method'>;
 
-/** A `many()` relation: its procedures, and the collection its links point to. */
+/**
+ * A `many()` relation: its procedures, and the collection its links point
+ * to. One with no `list` is left out: `set` replaces every link, so it needs
+ * them all first.
+ */
 export type Relation = {
   readonly name: string;
   readonly target: string;
-  readonly list: Procedure | undefined;
+  readonly list: Procedure;
   readonly set: Procedure | undefined;
 };
 
@@ -39,6 +46,26 @@ export function documentOf(page: Procedure | undefined): JsonSchema {
   return docs === undefined ? {} : resolve(docs[1].items, output);
 }
 
+/** Whether a method acts on one document: its input takes an `id`. */
+export function isDocumentMethod({ procedure }: Method): boolean {
+  return (
+    procedure.input !== undefined &&
+    propertiesOf(procedure.input).some(([name]) => name === 'id')
+  );
+}
+
+/**
+ * Whether a document's page has anything on it: the document, or something
+ * to do to it. A link to a page without either would lead nowhere.
+ */
+export function hasDocumentPage({ operations, methods }: Collection): boolean {
+  return (
+    operations.get !== undefined ||
+    operations.delete !== undefined ||
+    methods.some(isDocumentMethod)
+  );
+}
+
 /**
  * The catalog's collections, in the order their procedures appear. Each
  * procedure joins the collection its meta names; nothing is read from paths.
@@ -53,7 +80,10 @@ export function collectionsOf(catalog: Catalog): Collection[] {
     const [first] = procedures;
     if (first === undefined) return [];
     const operations: Partial<Record<Operation, Procedure>> = {};
-    const relations = new Map<string, Relation>();
+    const relations = new Map<
+      string,
+      Omit<Relation, 'list'> & { readonly list: Procedure | undefined }
+    >();
     const methods: Method[] = [];
     for (const procedure of procedures) {
       const meta = procedure.lattice;
@@ -71,7 +101,11 @@ export function collectionsOf(catalog: Catalog): Collection[] {
         operations[meta.operation] = procedure;
       }
     }
-    const fields = fieldsOf(documentOf(operations.find)).filter(
+    const document =
+      operations.find === undefined
+        ? (operations.get?.output ?? {})
+        : documentOf(operations.find);
+    const fields = fieldsOf(document).filter(
       (field) => !relations.has(field.name),
     );
     return [
@@ -79,7 +113,9 @@ export function collectionsOf(catalog: Catalog): Collection[] {
         slug,
         label: first.lattice.label,
         operations,
-        relations: [...relations.values()],
+        relations: [...relations.values()].flatMap(({ list, ...relation }) =>
+          list === undefined ? [] : [{ ...relation, list }],
+        ),
         methods,
         procedures,
         fields,

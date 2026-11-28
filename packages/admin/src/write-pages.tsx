@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { isRecord } from './catalog.js';
 import type { Collection } from './collections.js';
 import { useCall, useCaller, useRevalidate } from './data.js';
@@ -6,7 +7,7 @@ import { pluralHeading, singularHeading } from './labels.js';
 import { refusalOf } from './refusal.js';
 import { RefusalAlert } from './refusal-alert.js';
 import { Link, useRouter } from './router.js';
-import { Loading, NotFound } from './states.js';
+import { Done, Loading, NotFound } from './states.js';
 
 /** A heading with a link back to where the user came from. */
 function WriteHeader({
@@ -31,7 +32,10 @@ function WriteHeader({
   );
 }
 
-/** A new document: create's input, then the document it made. */
+/**
+ * A new document: create's input, then the document, the list without
+ * `get`, or with neither, what was created.
+ */
 export function CreatePage({
   collection,
 }: {
@@ -40,7 +44,8 @@ export function CreatePage({
   const { href, navigate } = useRouter();
   const call = useCaller();
   const revalidate = useRevalidate('refresh');
-  const { create } = collection.operations;
+  const [done, setDone] = useState<{ readonly id: unknown } | undefined>();
+  const { create, find, get } = collection.operations;
   const singular = singularHeading(collection.label);
   if (create === undefined) {
     return (
@@ -57,22 +62,33 @@ export function CreatePage({
         backText={pluralHeading(collection.label)}
         title={`New ${collection.label.singular}`}
       />
-      <InputForm
-        label={`New ${collection.label.singular}`}
-        fields={fields}
-        initial={draftsOf(fields, {})}
-        submitLabel={`Create ${singular.toLowerCase()}`}
-        onSubmit={async (body) => {
-          const doc = await call(create, body);
-          await revalidate(collection);
-          const id = isRecord(doc) ? doc.id : undefined;
-          navigate(
-            typeof id === 'string'
-              ? href(collection.slug, id)
-              : href(collection.slug),
-          );
-        }}
-      />
+      {done === undefined ? (
+        <InputForm
+          label={`New ${collection.label.singular}`}
+          fields={fields}
+          initial={draftsOf(fields, {})}
+          submitLabel={`Create ${singular.toLowerCase()}`}
+          onSubmit={async (body) => {
+            const doc = await call(create, body);
+            await revalidate(collection);
+            const id = isRecord(doc) ? doc.id : undefined;
+            if (typeof id === 'string' && get !== undefined) {
+              navigate(href(collection.slug, id));
+            } else if (find !== undefined) {
+              navigate(href(collection.slug));
+            } else {
+              setDone({ id });
+            }
+          }}
+        />
+      ) : (
+        <Done
+          title={`${singular} created.`}
+          detail={
+            typeof done.id === 'string' ? `Its id is ${done.id}.` : undefined
+          }
+        />
+      )}
     </section>
   );
 }
@@ -99,7 +115,7 @@ export function EditPage({
     populate: get?.expand ?? [],
   });
   const detail = href(collection.slug, id);
-  if (update === undefined) {
+  if (get === undefined || update === undefined) {
     return (
       <NotFound
         what={`${pluralHeading(collection.label)} cannot be edited here.`}

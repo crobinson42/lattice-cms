@@ -7,7 +7,7 @@ import {
   TableHeader,
   TableRow,
 } from '@shadalaya/react/table';
-import type { Collection } from './collections.js';
+import { type Collection, hasDocumentPage } from './collections.js';
 import { fieldLabel } from './labels.js';
 import type { Issue } from './refusal.js';
 import { Link, useRouter } from './router.js';
@@ -65,7 +65,7 @@ function ColumnHeader({
 
 /**
  * One page of documents, in the list's columns. The first column links to
- * each document. A sort refused as `VALIDATION` shows at its column.
+ * each document that has a page. A sort refused as `VALIDATION` shows at its column.
  */
 export function DocumentTable({
   collection,
@@ -85,6 +85,7 @@ export function DocumentTable({
   readonly onSort: (sort: string) => void;
 }) {
   const { href } = useRouter();
+  const linked = hasDocumentPage(collection);
   return (
     <Table>
       <TableHeader>
@@ -108,7 +109,7 @@ export function DocumentTable({
             <TableRow key={id}>
               {columns.map((field, index) => (
                 <TableCell key={field.name}>
-                  {index === 0 ? (
+                  {index === 0 && linked ? (
                     <Link
                       className="font-medium underline-offset-4 hover:underline"
                       href={href(collection.slug, id)}

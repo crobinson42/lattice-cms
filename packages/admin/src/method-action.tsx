@@ -14,16 +14,8 @@ import { draftsOf, InputForm, inputFieldsOf } from './form.js';
 import { methodLabel } from './labels.js';
 import { type Refusal, refusalOf } from './refusal.js';
 import { RefusalAlert } from './refusal-alert.js';
-import { fieldsOf, propertiesOf } from './schema.js';
+import { fieldsOf } from './schema.js';
 import { FieldList } from './value.js';
-
-/** Whether a method acts on one document: its input takes an `id`. */
-export function isDocumentMethod({ procedure }: Method): boolean {
-  return (
-    procedure.input !== undefined &&
-    propertiesOf(procedure.input).some(([name]) => name === 'id')
-  );
-}
 
 /**
  * What a method returned, read-only: the fields its output schema names,
@@ -96,12 +88,13 @@ export function MethodAction({
     );
     await revalidate(collection);
     setOpen(false);
-    // The page's own document, refreshed: the page shows it.
-    setOutput(
-      isRecord(value) && id !== undefined && value.id === id
-        ? undefined
-        : { value },
-    );
+    // The page's own document, refreshed: the page shows it, by its `get`.
+    const shown =
+      collection.operations.get !== undefined &&
+      isRecord(value) &&
+      id !== undefined &&
+      value.id === id;
+    setOutput(shown ? undefined : { value });
   };
   const runAlone = () => {
     run({}).catch((error: unknown) => setRefusal(refusalOf(error)));

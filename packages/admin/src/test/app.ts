@@ -98,6 +98,84 @@ const Notes = collection('notes', {
   tenant: 'orgId',
 });
 
+// Each of these lists its operations, so each lacks something. Tags have
+// only find, and Files only a method that takes an id.
+const Tags = collection('tags', {
+  schema: z.object({ name: z.string() }),
+  tenant: 'orgId',
+});
+
+const Files = collection('files', {
+  schema: z.object({ name: z.string() }),
+  tenant: 'orgId',
+});
+
+// No find or update: its fields come from get, its relation has no set, and
+// it has no list to link to.
+const Receipts = collection('receipts', {
+  schema: z.object({
+    name: z.string().min(1),
+    tagId: ref('tags').optional(),
+    fileId: ref('files').optional(),
+    companyId: ref('companies').optional(),
+  }),
+  tenant: 'orgId',
+  relations: { contacts: many('contacts', { through: 'receipt_contacts' }) },
+});
+
+// No get or delete: its documents have no page, and its relation no list.
+const Entries = collection('entries', {
+  schema: z.object({
+    name: z.string().min(1),
+    receiptId: ref('receipts').optional(),
+  }),
+  tenant: 'orgId',
+  relations: { tags: many('tags', { through: 'entry_tags' }) },
+});
+
+// Only create: nothing to open after one.
+const Logs = collection('logs', {
+  schema: z.object({ name: z.string().min(1) }),
+  tenant: 'orgId',
+});
+
+// Not in the catalog, though its links are.
+const Owners = collection('owners', {
+  schema: z.object({ name: z.string() }),
+  tenant: 'orgId',
+  relations: { contacts: many('contacts', { through: 'owner_contacts' }) },
+});
+
+class RenameFile extends AppUseCase('files.rename', {
+  collection: Files,
+  input: z.object({ id: z.string() }),
+  output: z.object({ id: z.string(), name: z.string() }),
+  summary: 'Rename a file.',
+  effect: 'read',
+}) {
+  async execute(
+    _ctx: UseCase.Ctx<typeof AppUseCase>,
+    input: { readonly id: string },
+  ) {
+    return { id: input.id, name: 'renamed.pdf' };
+  }
+}
+
+class OpenFile extends AppUseCase('files.open', {
+  collection: Files,
+  input: z.object({ id: z.string() }),
+  output: z.object({ opened: z.string() }),
+  summary: 'Open a file, by its id.',
+  effect: 'read',
+}) {
+  async execute(
+    _ctx: UseCase.Ctx<typeof AppUseCase>,
+    input: { id: string },
+  ): Promise<{ opened: string }> {
+    return { opened: input.id };
+  }
+}
+
 class CloseDeal extends AppUseCase('deals.close', {
   collection: Deals,
   input: z.object({ id: z.string(), outcome: z.enum(['won', 'lost']) }),
@@ -190,7 +268,23 @@ const fw = framework({
     fields: { amount: { read: ({ actor }) => actor.role === 'manager' } },
     methods: { close: CloseDeal, countWon: CountWon },
   })
-  .collection(Notes, { access: {} });
+  .collection(Notes, { access: {} })
+  .collection(Tags, { access: { read: anyone }, operations: ['find'] })
+  .collection(Files, {
+    access: { read: anyone, open: anyone, rename: anyone },
+    operations: [],
+    methods: { open: OpenFile, rename: RenameFile },
+  })
+  .collection(Logs, { access: { create: anyone }, operations: ['create'] })
+  .collection(Owners, { access: { read: anyone }, operations: [] })
+  .collection(Receipts, {
+    access: { read: anyone, create: anyone, delete: anyone },
+    operations: ['get', 'create', 'delete'],
+  })
+  .collection(Entries, {
+    access: { read: anyone, create: anyone, update: anyone },
+    operations: ['find', 'create', 'update'],
+  });
 
 /** A call the admin made: the procedure's path and the input it sent. */
 export type Sent = { readonly path: string; readonly input: unknown };
@@ -209,6 +303,7 @@ export function adminApp() {
         close: new CloseDeal(repos.deals),
         countWon: new CountWon(repos.deals),
       },
+      files: { open: new OpenFile(), rename: new RenameFile() },
     }),
   });
   const handler = new FetchHandler(built.app);
@@ -256,6 +351,14 @@ export function adminApp() {
       companies: tenancy.scope(Companies, 'o1'),
       contacts: tenancy.scope(Contacts, 'o1'),
       deals: tenancy.scope(Deals, 'o1'),
+      tags: tenancy.scope(Tags, 'o1'),
+      files: tenancy.scope(Files, 'o1'),
+      logs: tenancy.scope(Logs, 'o1'),
+      owners: tenancy.scope(Owners, 'o1'),
+      ownerContacts: tenancy.scope(Owners.relations.contacts.through, 'o1'),
+      receipts: tenancy.scope(Receipts, 'o1'),
+      receiptContacts: tenancy.scope(Receipts.relations.contacts.through, 'o1'),
+      entries: tenancy.scope(Entries, 'o1'),
       dealContacts: tenancy.scope(Deals.relations.contacts.through, 'o1'),
     },
     actAs: (next: Actor) => {

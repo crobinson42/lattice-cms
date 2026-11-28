@@ -1,17 +1,17 @@
 import { Button, buttonVariants } from '@shadalaya/react/button';
 import { isRecord } from './catalog.js';
-import { type Collection, columnsOf } from './collections.js';
+import { type Collection, columnsOf, isDocumentMethod } from './collections.js';
 import { useCall } from './data.js';
 import { DocumentTable } from './document-table.js';
 import { Filters, whereOf } from './filters.js';
 import { pluralHeading } from './labels.js';
 import { type ListState, listQuery, listStateOf } from './list-state.js';
-import { isDocumentMethod, MethodAction } from './method-action.js';
+import { MethodAction } from './method-action.js';
 import { type Issue, issuesAt, refusalOf } from './refusal.js';
 import { RefusalAlert } from './refusal-alert.js';
 import { Link, useRouter } from './router.js';
 import { sortKeysOf } from './schema.js';
-import { Loading, NoDocuments } from './states.js';
+import { Loading, NoDocuments, NotShown } from './states.js';
 
 type Page = {
   readonly docs: readonly Record<string, unknown>[];
@@ -101,11 +101,35 @@ function CollectionActions({
 }
 
 /**
+ * A collection's page: what it can do, then its list. Without `find` there
+ * is no list, and the page says so.
+ */
+export function ListPage({
+  collection,
+  query,
+}: {
+  readonly collection: Collection;
+  readonly query: URLSearchParams;
+}) {
+  if (collection.operations.find !== undefined) {
+    return <DocumentList collection={collection} query={query} />;
+  }
+  const heading = pluralHeading(collection.label);
+  return (
+    <section className="flex flex-col gap-4">
+      <h1 className="text-2xl font-semibold">{heading}</h1>
+      <CollectionActions collection={collection} />
+      <NotShown what={`${heading} cannot be listed here.`} />
+    </section>
+  );
+}
+
+/**
  * A collection's list: filters, a one-column sort, cursor pages, and a
  * count of what the filters match. Its state is the URL's query, so back,
  * forward and reload return to it.
  */
-export function ListPage({
+function DocumentList({
   collection,
   query,
 }: {
