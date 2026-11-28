@@ -64,25 +64,41 @@ export type KindOf<V> = [Unbrand<Exclude<V, null | undefined>>] extends [
             : 'other'
   : never;
 
-type Operand<Op extends Operator, B> = Op extends 'eq' | 'ne'
-  ? B | null
-  : Op extends 'in' | 'nin'
-    ? readonly (B | null)[]
-    : Op extends 'contains'
-      ? string
-      : Op extends 'exists'
-        ? boolean
-        : Op extends 'has' | 'nhas'
-          ? B extends readonly (infer E)[]
-            ? Exclude<E, null | undefined>
-            : never
-          : B;
+type ElementOf<B> = B extends readonly (infer E)[]
+  ? Exclude<E, null | undefined>
+  : never;
 
-/** The operators one field allows, typed from its value. */
+/**
+ * Each operator's operand, for a field whose values are `B`. A conditional
+ * type that works it out per operator costs core's check 75k more type
+ * instantiations.
+ */
+interface Operands<B> {
+  readonly eq: B | null;
+  readonly ne: B | null;
+  readonly in: readonly (B | null)[];
+  readonly nin: readonly (B | null)[];
+  readonly gt: B;
+  readonly gte: B;
+  readonly lt: B;
+  readonly lte: B;
+  readonly contains: string;
+  readonly has: ElementOf<B>;
+  readonly nhas: ElementOf<B>;
+  readonly exists: boolean;
+}
+
+/**
+ * The operators one field allows, typed from its value. The `as` clause
+ * costs more than a list of each kind's operators would. It keeps
+ * `{ or: [] }` a `Where<D>` in generic code. It makes direct assignment
+ * between two `Where`s an error when a shared field has different types,
+ * and an operator missing from `Operands` an error.
+ */
 export type FieldWhere<V> = {
   readonly [Op in Operator as KindOf<V> extends (typeof operators)[Op][number]
     ? Op
-    : never]?: Operand<Op, Exclude<V, null | undefined>>;
+    : never]?: Operands<Exclude<V, null | undefined>>[Op];
 };
 
 /**
