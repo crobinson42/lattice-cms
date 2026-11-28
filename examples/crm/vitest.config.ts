@@ -1,10 +1,12 @@
 import { defineConfig } from 'vitest/config';
 
-// The files that start a real server on MongoStore. Each start creates every
-// collection's indexes, and mongod builds only a few indexes at once, so
-// starts that overlap wait on each other and on every other MongoDB test.
-// They run after the rest, one file at a time.
+// The files that run the app's `ensure()` on MongoStore: most start a real
+// server. Each creates every collection's indexes, and mongod builds only a
+// few indexes at once, so runs that overlap wait on each other and on every
+// other MongoDB test. They run after the rest, one file at a time.
 const servers = [
+  'src/infra/auth/dev-session.test.ts',
+  'src/infra/seed/demo.test.ts',
   'src/servers/http/server.test.ts',
   'src/servers/http/tracing.test.ts',
   'src/web/admin.browser.test.ts',

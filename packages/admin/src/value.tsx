@@ -1,6 +1,10 @@
 import { Badge } from '@shadalaya/react/badge';
 import { isRecord } from './catalog.js';
-import { type Collection, titleFieldOf } from './collections.js';
+import {
+  type Collection,
+  hasDocumentPage,
+  titleFieldOf,
+} from './collections.js';
 import { fieldLabel } from './labels.js';
 import { useCollection } from './model.js';
 import { Link, useRouter } from './router.js';
@@ -57,8 +61,9 @@ function Withheld({ id }: { readonly id: string }) {
 }
 
 /**
- * A ref: a link to the target document, labelled by its title field when
- * populated. A populated ref the caller may not read arrives as `{ id }`.
+ * A ref: a link to the target document when it has a page, labelled by its
+ * title field when populated. A populated ref the caller may not read
+ * arrives as `{ id }`.
  */
 export function RefValue({
   target,
@@ -73,7 +78,9 @@ export function RefValue({
   if (shown === undefined) return <>{none}</>;
   if (shown.withheld) return <Withheld id={shown.id} />;
   const text = shown.title ?? shown.id;
-  if (collection === undefined) return <>{text}</>;
+  if (collection === undefined || !hasDocumentPage(collection)) {
+    return <>{text}</>;
+  }
   return (
     <Link
       className="underline underline-offset-4"

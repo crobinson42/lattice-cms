@@ -268,6 +268,7 @@ export const crm = framework({
     // Any member reads the timeline. Only the author changes or removes an
     // activity, as a filter: another member's is NOT_FOUND. No create: log
     // is the only way in, so the author is always the caller.
+    operations: ['find', 'count', 'countBy', 'get', 'update', 'delete'],
     access: {
       read: anyone,
       update: ({ actor }) => ({ authorId: { eq: actor.userId } }),
@@ -283,8 +284,8 @@ export const crm = framework({
     // A member reads the memberships of the organization it acts in: its
     // team, for a team list or an owner picker. Support reads every one.
     // An organization switcher uses /auth organizations instead, since /rpc
-    // needs an organization first. No create, update or delete: only
-    // trusted code writes them.
+    // needs an organization first. Only trusted code writes them.
+    operations: ['find', 'count', 'countBy', 'get'],
     access: {
       read: ({ actor }) =>
         'support' in actor
@@ -294,7 +295,8 @@ export const crm = framework({
   })
   .collection(Organizations, {
     // A member reads the organization it acts in, and support every one.
-    // No create, update or delete: only trusted code writes them.
+    // Only trusted code writes them.
+    operations: ['find', 'count', 'countBy', 'get'],
     access: {
       read: ({ actor }) =>
         'support' in actor ? true : { id: { eq: actor.organizationId } },
@@ -318,7 +320,9 @@ export {
 
 `framework({ family, errors? })` starts a definition. `errors` is the app's `{ declared, map }`; an app with no domain errors leaves it out.
 
-`.collection(C, { access, fields?, methods?, overrides? })` adds a collection. Its slug becomes a contract slice with `find`, `count`, `countBy`, `get`, `create`, `update` and `delete`. `access` is required; see [Access](#access).
+`.collection(C, { access, operations?, fields?, methods?, overrides? })` adds a collection. Its slug becomes a contract slice with `find`, `count`, `countBy`, `get`, `create`, `update` and `delete`, or only the `operations` it lists. `access` is required; see [Access](#access).
+
+- `operations: ['find', 'get']` exposes only those generated operations; see [Exposing fewer operations](#exposing-fewer-operations).
 
 - `fields: { amount: { read } }` gives each maskable field its read rule, and is required exactly when `C` has one; see [Field masking](#field-masking).
 - `methods: { name: Class }` adds a procedure. `overrides: { action: Class }` replaces a generated one.
@@ -327,6 +331,33 @@ export {
 - A method without `summary` and `effect`, and an override with either, is a compile error and a runtime throw. The error names the method or override. A blank `summary` throws.
 
 `.contract` is the ts-pf contract, built once on first read. `Contract<E, D>` is its type.
+
+#### Exposing fewer operations
+
+`operations` lists the generated operations that clients can call. Leave it out to expose all seven. An operation nobody may call is better left out than refused: it costs no types, no MCP tool and no OpenAPI path. The crm's activities, above, have no generated `create`, since `log` sets the author.
+
+- An operation left out does not exist for a client. It is not in the contract, `useCases`, the catalog, OpenAPI, MCP or the admin. Over HTTP it is the same `404` as an unknown procedure. On a local client the property is missing.
+- A relation's `list` is exposed with `get`, and its `set` with `update`: the operations whose access they run.
+- `operations: []` exposes only the methods. With no methods either, the collection has no slice. It is still registered.
+- `access` takes `read`, the listed `create`, `update` and `delete`, and the methods. Any other key is a compile error. `read` is always allowed: populating a ref to the collection uses it, and so does `ctx.access.scope(C, 'read')`.
+- An override of an operation that is left out is a compile error and a throw at `.collection()`. So is a name that is not a generated operation.
+- The rest is unchanged: repos, scopes, refs, population, `onDelete`, events, and methods. A cascade deletes a collection's rows whether or not it exposes `delete`. Method names still may not be any generated operation's name.
+- Keep the list's literal types. Inline, they are kept. Declare a shared list with `as const`:
+
+  ```ts
+  import type { Action } from '@latticecms/core';
+
+  const reads = ['find', 'count', 'countBy', 'get'] as const satisfies readonly Action[];
+
+  api.collection(Notes, { access: { read }, operations: reads });
+  api.collection(Tags, { access: { read, update }, operations: [...reads, 'update'] });
+  ```
+
+  Do not declare one as `Action[]`, or choose between lists with a condition. The type then holds more than the value does, such as all seven operations, so a client could compile a call that is a `404`. A test of the contract's runtime keys catches that, and the types cannot.
+
+Leaving an operation out removes its types too, such as `Contract['notes']['get']`. Use the output of an operation that is still exposed. If there is none, `Doc<C>` is the stored document and `ClientDoc<C>` the one a client receives. Neither has populated refs. Browser code imports them with `import type`.
+
+`Object.keys(api.contract.notes)` gives what `notes` exposes at runtime: its operations, methods and relations. A collection that exposes nothing is not a key of the contract. To test what an app exposes, see [Testing what a collection exposes](#testing-what-a-collection-exposes).
 
 ### `build()`
 
@@ -480,13 +511,13 @@ expect(again.error.status).toBe(409);
 
 Access decides what a call may see and change. It is a filter in the query: Lattice never loads a row and then decides whether the caller may see it.
 
-`.collection(C, { access })` takes one function per action: `read` (find, count, countBy and get), `create`, `update`, `delete`, and one per method.
+`.collection(C, { access })` takes one function per action: `read` (find, count, countBy, get, and populating a ref to `C`), `create`, `update`, `delete`, and one per method. With `operations`, it takes only the writes that are listed; see [Exposing fewer operations](#exposing-fewer-operations).
 
 - Each function receives `{ actor }`, typed by the family's actor schema. `create` also receives `data`, its parsed input.
 - `read`, `update`, `delete` and a method return `boolean` or a `Where` on `C`'s documents, or a promise of one. `create` returns `boolean`.
 - `true` allows every row. `false` refuses the call with `FORBIDDEN`. A `Where` limits the call to the rows that match: a row outside it is `NOT_FOUND` on get, update and delete, and `find` never returns it.
 - A missing function denies. `access: {}` denies everything. An override uses the function of the action it replaces.
-- A `Where` on a field `C` lacks, a key that is not an action or a method, and a method with no function are compile errors.
+- A `Where` on a field `C` lacks, a key that is not an action or a method, a write that `operations` leaves out, and a method with no function are compile errors.
 - An access `Where` is ANDed with the caller's `where`, so a caller can only narrow it.
 - Lattice checks every access `Where` at runtime, from a function or from a `build({ access })` adapter, before the query runs. An undefined value, a field with no operator, an unknown field or operator, or an operand of the wrong type throws an `Error` that names the path. The call fails, and the filter is never widened. So `{ organizationId: { eq: actor.orgId } }` with no `orgId` fails closed, whatever the types said. An empty `or` is allowed, and matches nothing.
 
@@ -624,7 +655,7 @@ const Posts = collection('posts', {
 - It gets a unique index on the pair, and one on `categoriesId`, both led by the tenant field.
 - `posts.categories.list({ id, where?, sort?, limit?, after? })` pages the post's links, with find's `where`, `sort` and cursor over the link documents. It runs the post's `read` access: a post outside it is `NOT_FOUND`.
 - `posts.categories.set({ id, links })` replaces the post's links: each link is `{ categoriesId, ...fields }`, at most 1000, and a target repeated is `VALIDATION`. It runs the post's `update` access. It diffs, in one `store.transaction()`: links no longer listed are deleted, new ones inserted, and changed fields updated; an unchanged link keeps its id and `createdAt`. Each change emits its own join event, after the commit. It returns the links in the order given. A tenant bypass cannot set.
-- Both are use cases in the family (`useCases.posts.categories.set`), and can be overridden: `overrides: { categories: { set: ReorderCategories } }`.
+- Both are use cases in the family (`useCases.posts.categories.set`), and can be overridden: `overrides: { categories: { set: ReorderCategories } }`. With `operations`, `list` is exposed with `get`, and `set` with `update`.
 - A relation name may not be a schema field, an operation, `read`, a method or a ts-pf implementer key, and `through` may not be another collection's slug. A collection cannot relate to itself with `many()`. A link field may not be named like the two ref fields, a reserved name or the tenant field. Method names may not contain a dot. Each is a compile error and a throw.
 
 #### Population
@@ -660,6 +691,7 @@ const links = await client.posts.categories.list({ id, populate: ['categoriesId'
 - A populated document the caller may not read, or one that no longer exists, is `Withheld`: `{ id }` only. Narrow with a system field: `'createdAt' in post.authorId`. Every populated document has one, and no rule withholds it. A schema field can be maskable or optional, and differs between collections.
 - Each target collection is read once per call, with `getMany`, for all the documents and fields that refer to it. It runs under the caller's `read` access there, which carries the tenant, and through its `afterRead`. A relation's links are read in one `find` on the join collection, inside the parent's tenant, under the parent's `read`.
 - A `read: false` on a target does not fail the read: every document of that target is `{ id }`.
+- A target populates whatever operations it exposes, even none. Its `read` access decides.
 - One level deep: a populated document's own refs stay ids.
 - A `populate` list held in a `K[]` variable gives the wide type, where each ref is the id or the document, because it could hold any subset.
 - An overridden `get`, `find` or `list` is plain: it takes no `populate`, because the override serves it and population runs in the generated read.
@@ -776,7 +808,7 @@ To export these spans, register an SDK at startup; see [Tracing with an SDK](#tr
 
 Each generated procedure carries `docs({ summary })` and `mcp({ effect })` in its `.meta()`, so `@ts-pf/openapi`, `@ts-pf/codegen` and `@ts-pf/mcp` describe it with no code in the app. The summary names the collection by its label; see the [reference](#collection-options).
 
-| Procedure | `effect` | Summary, for `deals` |
+| Procedure, when exposed | `effect` | Summary, for `deals` |
 | --- | --- | --- |
 | `find` | `read` | Find deals. Filter with where, order with sort, and page with limit and after (the previous page’s next). populate expands companyId into documents. |
 | `count` | `read` | Count deals. Filter with where. |
@@ -1005,6 +1037,47 @@ The edge puts the member's role on the actor ([The auth edge](#the-auth-edge)), 
 
 A member's `deals.find` has no `amount`, and a `where` or `sort` on it is `VALIDATION`. A manager and support read it, and a manager filters by it. A member may still set it on create or update; the response leaves it out. The crm tests this over HTTP in [`masking.test.ts`](../../examples/crm/src/servers/http/masking.test.ts).
 
+### Testing what a collection exposes
+
+Write down what the app should expose, and compare the whole contract with it:
+
+```ts
+const exposed = Object.fromEntries(
+  Object.entries(api.contract).map(([slug, slice]) => [
+    slug,
+    Object.keys(slice).sort(),
+  ]),
+);
+
+expect(exposed).toEqual({
+  files: ['open'],
+  staff: ['get', 'search'],
+});
+```
+
+`toEqual` checks both directions. It fails when a slug or a procedure is missing, and when one is added. Do not build the expected list from the contract: it would change with the contract, and never fail. A relation shows by its name, so check its operations with `Object.keys(api.contract.posts.categories)`. A test that calls every procedure calls only what each collection exposes.
+
+### Testing access without `find`
+
+A test that used `find` to check access can read the repo under the action's scope instead. Here `staff` exposes only `get` and a `search` method:
+
+```ts
+const visible = async (action: string) => {
+  const ctx = context({ actor, logger });
+  const scope = await ctx.access.scope(Staff, action);
+  const { docs } = await repos.staff.find({ sort: ['name'] }, scope);
+  return docs.map(({ name }) => name);
+};
+
+expect(await visible('read')).toEqual(['Ada', 'u1']);
+expect(await visible('search')).toEqual(['Ada']);
+```
+
+- Test each action by its own key. A method has its own rule, so a test of `read` says nothing about `search`.
+- `context` and `repos` come from `build()`. Make one context per call.
+- This tests the rule. It does not test that a method uses it, so call the method too.
+- The repo returns whole documents, so it cannot test masking. Call a procedure, such as `get` or a method, through `createLocalClient`, once as a caller who may read the field and once as one who may not.
+
 ### A worker: webhooks and integration events
 
 Collection events stay inside the product. In the crm, the HTTP process publishes each domain event to a `@hexok/queue` queue, and a worker process maps the ones that leave: a customer webhook through `@hexok/webhooks`, and an integration event for the company's other products through `@hexok/integration-events`.
@@ -1075,24 +1148,11 @@ A `deals/find` over HTTP is then a procedure span with the use case span and the
 
 ### Serving MCP and OpenAPI
 
-The crm turns the contract into MCP tools with `@ts-pf/mcp`. Every tool describes itself, generated or a method. The procedures no caller may use are the app's to leave out:
+The crm turns the contract into MCP tools with `@ts-pf/mcp`. Every tool describes itself, generated or a method. An operation that a collection's `operations` leave out is not a tool. To keep an exposed operation on `/rpc` but not as a tool, give `all` an `exclude`. The crm needs none:
 
 ```ts
 // examples/crm/src/servers/mcp/toolset.ts
 const tk = createToolkit(contract).$context<CallContext<Actor>>();
-
-// No access rule allows these, so every call is FORBIDDEN: as tools they
-// would only cost a model context and wrong turns. They stay on /rpc.
-// activities.log is how an activity is created.
-const alwaysDenied = [
-  tk.activities.create,
-  tk.memberships.create,
-  tk.memberships.update,
-  tk.memberships.delete,
-  tk.organizations.create,
-  tk.organizations.update,
-  tk.organizations.delete,
-];
 
 /**
  * The API's procedures as MCP tools, each named by its path. Every one
@@ -1100,12 +1160,12 @@ const alwaysDenied = [
  * generated operations, and a method declares them on its use case.
  */
 export const crmTools = tk.$toolset({
-  tools: [all(tk, { exclude: alwaysDenied })],
+  tools: [all(tk)],
 });
 
-// A new procedure fails this line until the toolset exposes it or this
-// line excludes it.
-tk.$coverage({ toolsets: [crmTools], exclude: alwaysDenied });
+// A procedure the toolset leaves out fails this line, until this line
+// excludes it.
+tk.$coverage({ toolsets: [crmTools] });
 ```
 
 The tools run in process through the implemented router, so access, tenancy, masking, errors and spans are the same as on `/rpc`. The edge checks the session before the MCP SDK reads the request, and the tool context reuses the auth edge's `actorContext`:
@@ -1493,6 +1553,7 @@ it.each(storeCases.filter((c) => !c.needs?.includes('transactions')))('$name', (
 
 ### Other types
 
+- `Action` is the name of a generated operation, such as `'find'`. An app's declarations name it. A shared `operations` list is `as const satisfies readonly Action[]`, never declared as an `Action[]`.
 - `Withheld` is `{ id: string }`: a populated document the caller may not read.
 - `LatticeMeta` is the `lattice` key of each procedure's meta; see [MCP and OpenAPI](#mcp-and-openapi).
 - `ClientDoc<C>` is a collection's document as a client receives it, each maskable field optional.

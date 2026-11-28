@@ -109,7 +109,7 @@ function Search({
 
 /**
  * Picks one document of `target` by searching its title field. A target
- * with no title field takes a plain id. `title` is the picked document's,
+ * with no find or no title field takes a plain id. `title` is the picked document's,
  * when the caller already has it, so no get is needed to show it.
  */
 export function RefPicker({
@@ -127,7 +127,7 @@ export function RefPicker({
 }) {
   const collection = useCollection(target);
   const title = collection === undefined ? undefined : titleFieldOf(collection);
-  if (collection === undefined || title === undefined) {
+  if (collection?.operations.find === undefined || title === undefined) {
     return (
       <Input
         id={id}
@@ -165,7 +165,7 @@ export function RefPicker({
 
 /**
  * Picks a list of documents of `target`, one search at a time. With no
- * title field to search, the ids are typed, comma-separated, and the text
+ * find or no title field to search, the ids are typed, comma-separated, and the text
  * is kept as typed.
  */
 export function RefsPicker({
@@ -181,7 +181,7 @@ export function RefsPicker({
 }) {
   const collection = useCollection(target);
   const title = collection === undefined ? undefined : titleFieldOf(collection);
-  if (collection === undefined || title === undefined) {
+  if (collection?.operations.find === undefined || title === undefined) {
     return (
       <Input
         id={id}

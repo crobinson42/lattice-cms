@@ -65,7 +65,8 @@ A global collection, such as the crm's `organizations` and `memberships`, has no
 // examples/crm/src/servers/rpc/contract.ts
   .collection(Organizations, {
     // A member reads the organization it acts in, and support every one.
-    // No create, update or delete: only trusted code writes them.
+    // Only trusted code writes them.
+    operations: ['find', 'count', 'countBy', 'get'],
     access: {
       read: ({ actor }) =>
         'support' in actor ? true : { id: { eq: actor.organizationId } },

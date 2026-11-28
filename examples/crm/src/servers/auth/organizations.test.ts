@@ -3,6 +3,7 @@ import type { FindQuery } from '@latticecms/core/store';
 import { describe, expect, it } from 'vitest';
 import { httpSetup, refusals, rpcRequest } from '../../test/http.js';
 import { backends, storeOf } from '../../test/stores.js';
+import { crm } from '../rpc/contract.js';
 
 describe.each(backends)('the caller’s organizations on $name', (backend) => {
   const store = storeOf(backend);
@@ -118,11 +119,13 @@ describe.each(backends)('organizations through /rpc on $name', (backend) => {
       ok: false,
       error: { code: 'NOT_FOUND' },
     });
+    // Not exposed, so as unknown as a procedure that never was.
+    expect(crm.contract.organizations).not.toHaveProperty('create');
     expect(
       await rpc('organizations/create', { name: 'Mine' }, ann, acme.id),
     ).toMatchObject({
       ok: false,
-      error: { code: 'FORBIDDEN' },
+      error: { code: 'NOT_FOUND' },
     });
     expect(
       await rpc(

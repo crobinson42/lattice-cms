@@ -63,7 +63,8 @@ function TextLink({
  * (Company)": a link to the child list, filtered to the documents that do.
  * A join collection is not in the catalog, so its relation speaks for it:
  * "Deals still list this contact (Contacts)", linking to the parents' list,
- * which cannot be filtered to the ones that do.
+ * which cannot be filtered to the ones that do. A collection outside the
+ * catalog is named by its slug, and a list with no `find` gets no link.
  */
 function Referenced({
   collection,
@@ -83,20 +84,20 @@ function Referenced({
   const children = useCollection(child);
   const parents = useCollection(relation?.collection);
   const what = target === undefined ? 'document' : target.label.singular;
-  if (relation !== undefined && parents !== undefined) {
-    return (
-      <TextLink
-        href={href(parents.slug)}
-        text={`${pluralHeading(parents.label)} still list this ${what} (${relationLabel(relation.name)}).`}
-      />
+  if (relation !== undefined) {
+    const text = `${parents === undefined ? relation.collection : pluralHeading(parents.label)} still list this ${what} (${relationLabel(relation.name)}).`;
+    return parents?.operations.find === undefined ? (
+      <p>{text}</p>
+    ) : (
+      <TextLink href={href(parents.slug)} text={text} />
     );
   }
   const childField = children?.fields.find(({ name }) => name === field);
   const fieldText = fieldLabel(childField ?? { name: field, title: undefined });
   const text = `${children === undefined ? child : pluralHeading(children.label)} still refer to this ${what} (${fieldText}).`;
-  // A collection outside the catalog has no list of its own: the text
-  // stands alone.
-  if (children === undefined) return <p>{text}</p>;
+  // A collection outside the catalog, or with no find, has no list: the
+  // text stands alone.
+  if (children?.operations.find === undefined) return <p>{text}</p>;
   const query = listQuery({
     filters: [[field, 'eq', id]],
     sort: undefined,

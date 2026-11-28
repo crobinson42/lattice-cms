@@ -8,15 +8,18 @@ import { RefusalAlert } from './refusal-alert.js';
 import { useRouter } from './router.js';
 
 /**
- * Deletes the document after asking, then shows its collection's list. A
- * refusal stays on the page: REFERENCED says what still refers to it.
+ * Deletes the document after asking, then shows its collection's list, or
+ * without `find` calls `onDeleted`. A refusal stays on the page: REFERENCED
+ * says what still refers to it.
  */
 export function DeleteAction({
   collection,
   id,
+  onDeleted,
 }: {
   readonly collection: Collection;
   readonly id: string;
+  readonly onDeleted: () => void;
 }) {
   const { href, navigate } = useRouter();
   const call = useCaller();
@@ -36,7 +39,8 @@ export function DeleteAction({
     // Emptied before the list mounts, and awaited after leaving, so the
     // deleted document's own refetch never shows on its page.
     const dropped = revalidate(collection);
-    navigate(href(collection.slug));
+    if (collection.operations.find === undefined) onDeleted();
+    else navigate(href(collection.slug));
     await dropped;
   };
   return (

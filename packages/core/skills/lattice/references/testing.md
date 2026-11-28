@@ -47,7 +47,8 @@ expect(again.error.status).toBe(409);
 
 - `MemoryStore` needs no server. The crm runs the same tests on `MemoryStore` and `MongoStore`, through `describe.each(backends)` in `src/test/stores.ts`.
 - `build().repos` seeds and reads data directly, with a scope. `build().context({ actor, logger })` makes a context for a direct `useCases.*.execute` call. Prefer the client.
-- A collection's own test, as `lattice collection` writes it, builds nothing: it checks the contract has the slug and its operations, and that the schema parses a document. Test behavior through the app's setup, as above.
+- A collection's own test, as `lattice collection` writes it, builds nothing: it checks the contract has the slug and its operations, and that the schema parses a document. When `operations` leaves some out, edit the test to the whole list it should expose, written by hand and compared with `toEqual`. A list built from the contract never fails.
+- To test access without `find`, make a context, get the action's scope with `ctx.access.scope(C, action)`, and pass it to `repos.<slug>.find`. Use each method's own key too, not only `read`. Repos do not mask: test masking through `get` or a method, on the client.
 - A test of a handler builds it with repos and a fake port, and calls `handle` with an event instance.
 - Masking and tenancy are tested over HTTP in the crm: `src/servers/http/masking.test.ts` and `tenancy.test.ts`.
 

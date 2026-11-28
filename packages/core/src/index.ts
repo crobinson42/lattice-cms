@@ -14,6 +14,7 @@ export {
   type UpdateInput,
 } from './build.js';
 export {
+  type Action,
   type Collection,
   collection,
   type RelationsOf,

@@ -52,6 +52,35 @@ export function NotFound({ what }: { readonly what: string }) {
   );
 }
 
+/** What a page cannot show, when its collection does not expose it. */
+export function NotShown({ what }: { readonly what: string }) {
+  return (
+    <Empty>
+      <EmptyHeader>
+        <EmptyDescription>{what}</EmptyDescription>
+      </EmptyHeader>
+    </Empty>
+  );
+}
+
+/** A write that succeeded, when there is no page to open after it. */
+export function Done({
+  title,
+  detail,
+}: {
+  readonly title: string;
+  readonly detail?: string | undefined;
+}) {
+  return (
+    <Alert role="status">
+      <AlertTitle>{title}</AlertTitle>
+      {detail === undefined ? null : (
+        <AlertDescription>{detail}</AlertDescription>
+      )}
+    </Alert>
+  );
+}
+
 /** A list with no documents. */
 export function NoDocuments({ plural }: { readonly plural: string }) {
   return (

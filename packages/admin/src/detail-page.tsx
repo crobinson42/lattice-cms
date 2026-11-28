@@ -5,17 +5,22 @@ import {
   CardHeader,
   CardTitle,
 } from '@shadalaya/react/card';
+import { useState } from 'react';
 import { isRecord } from './catalog.js';
-import { type Collection, titleFieldOf } from './collections.js';
+import {
+  type Collection,
+  isDocumentMethod,
+  titleFieldOf,
+} from './collections.js';
 import { useCall } from './data.js';
 import { DeleteAction } from './delete-action.js';
 import { pluralHeading, relationLabel, singularHeading } from './labels.js';
-import { isDocumentMethod, MethodAction } from './method-action.js';
+import { MethodAction } from './method-action.js';
 import { refusalOf } from './refusal.js';
 import { RefusalAlert } from './refusal-alert.js';
 import { RelationTab } from './relation-tab.js';
 import { Link, useRouter } from './router.js';
-import { Loading, NotFound } from './states.js';
+import { Done, Loading, NotFound, NotShown } from './states.js';
 import { FieldList } from './value.js';
 
 /** The document's fields, then its system fields apart. */
@@ -76,18 +81,24 @@ function Tabs({
   );
 }
 
-/** What the document can do: edit, delete, and its methods. */
+/**
+ * What the document can do: edit, delete, and its methods. The edit form is
+ * filled from `get`, so editing needs both.
+ */
 function Actions({
   collection,
   id,
+  onDeleted,
 }: {
   readonly collection: Collection;
   readonly id: string;
+  readonly onDeleted: () => void;
 }) {
   const { href } = useRouter();
   return (
     <div className="flex flex-wrap items-start gap-2">
-      {collection.operations.update === undefined ? null : (
+      {collection.operations.get === undefined ||
+      collection.operations.update === undefined ? null : (
         <Link
           className={buttonVariants({ variant: 'outline' })}
           href={href(collection.slug, id, 'edit')}
@@ -103,14 +114,14 @@ function Actions({
           id={id}
         />
       ))}
-      <DeleteAction collection={collection} id={id} />
+      <DeleteAction collection={collection} id={id} onDeleted={onDeleted} />
     </div>
   );
 }
 
 /**
  * A document's page: `get` with every field `populate` takes, its actions,
- * and a tab per relation.
+ * and a tab per relation. Without `get` it is the actions alone.
  */
 export function DetailPage({
   collection,
@@ -124,8 +135,9 @@ export function DetailPage({
   readonly query: URLSearchParams;
 }) {
   const { href } = useRouter();
+  const [deleted, setDeleted] = useState(false);
   const { get } = collection.operations;
-  const { data, error, isLoading } = useCall(get, {
+  const { data, error, isLoading } = useCall(deleted ? undefined : get, {
     id,
     populate: get?.expand ?? [],
   });
@@ -135,14 +147,25 @@ export function DetailPage({
   const doc = isRecord(data) ? data : undefined;
   const heading = title === undefined ? undefined : doc?.[title.name];
   const links = relation === undefined ? undefined : doc?.[relation.name];
+  const back = (
+    <Link
+      className="text-sm text-muted-foreground hover:underline"
+      href={href(collection.slug)}
+    >
+      ← {pluralHeading(collection.label)}
+    </Link>
+  );
+  if (deleted) {
+    return (
+      <section className="flex flex-col gap-4">
+        {back}
+        <Done title={`${singularHeading(collection.label)} deleted.`} />
+      </section>
+    );
+  }
   return (
     <section className="flex flex-col gap-4">
-      <Link
-        className="text-sm text-muted-foreground hover:underline"
-        href={href(collection.slug)}
-      >
-        ← {pluralHeading(collection.label)}
-      </Link>
+      {back}
       {isLoading && doc === undefined ? <Loading /> : null}
       {refusal?.code === 'NOT_FOUND' ? (
         <NotFound what={`No ${collection.label.singular} with id ${id}.`} />
@@ -150,7 +173,7 @@ export function DetailPage({
       {refusal !== undefined && refusal.code !== 'NOT_FOUND' ? (
         <RefusalAlert refusal={refusal} />
       ) : null}
-      {doc === undefined ? null : (
+      {doc === undefined && get !== undefined ? null : (
         <Card>
           <CardHeader className="flex flex-col gap-4">
             <CardTitle>
@@ -160,12 +183,21 @@ export function DetailPage({
                   : singularHeading(collection.label)}
               </h1>
             </CardTitle>
-            <Actions collection={collection} id={id} />
+            <Actions
+              collection={collection}
+              id={id}
+              onDeleted={() => setDeleted(true)}
+            />
           </CardHeader>
           <CardContent className="flex flex-col gap-6">
             <Tabs collection={collection} id={id} tab={tab} />
-            {tab === undefined ? (
+            {tab === undefined && doc !== undefined ? (
               <DocumentFields collection={collection} doc={doc} />
+            ) : null}
+            {tab === undefined && get === undefined ? (
+              <NotShown
+                what={`${pluralHeading(collection.label)} cannot be shown here.`}
+              />
             ) : null}
             {tab !== undefined && relation === undefined ? (
               <NotFound what={`No relation "${tab}".`} />

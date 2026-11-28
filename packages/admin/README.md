@@ -132,6 +132,11 @@ The stylesheet is compiled at the admin's build, with Tailwind's preflight and t
   - A populated ref links to its document, labelled by the target's title field. A ref the caller may not read shows its id and "no access".
   - Each relation has a tab, at `/<collection>/<id>/relations/<relation>`: its links page by page, with their fields, each linking to its target, and how many there are.
   - The system fields (`id`, `createdAt`, `updatedAt`) and the tenant field (`x-lattice-tenant`) are shown apart, read-only.
+- **Only what is exposed:** a collection that leaves out some `operations` gets the pages it can serve.
+  - Without `find`, its page has its actions and says it cannot be listed. Its fields come from `get`.
+  - A document has a page when its collection has `get`, `delete` or a method that takes an `id`. Without `get`, the page has the actions and says the document cannot be shown. It has no relation tabs, as a relation's `list` comes with `get`. With none of them, nothing links to the document.
+  - A relation without `list` has no tab.
+  - A collection that exposes nothing is not in the catalog, so it has no page.
 - **Labels:** a field's label is its schema `title` (`.meta({ title })`), or its name in words: `companyId` reads "Company id".
 
 ## What it writes
@@ -143,16 +148,16 @@ Every write uses one form renderer, built from the procedure's input JSON Schema
 | `string` | A text box. `format: date-time` is a date and time, sent as ISO. An `enum` is a select. |
 | `number`, `integer` | A number box, with `minimum` and `maximum`. |
 | `boolean` | A checkbox, or a select of yes, no and none when null is allowed. |
-| A ref (`x-lattice-ref`) | A search over the target's title field (`contains`, through its `find`; Enter picks the first match), or an id box when the target has no title field. |
+| A ref (`x-lattice-ref`) | A search over the target's title field (`contains`, through its `find`; Enter picks the first match), or an id box when the target has no title field or no `find`. |
 | An array of strings, enums or refs | One string per line, a checkbox per value, or a list of picked documents. Empty is `null` when null is allowed. |
 | Anything else, such as an object | JSON text. |
 
 A default fills the input. A form sends only the fields the user changed, so an untouched field keeps its default on create and its value on edit. Clearing a field sends `null` where its input takes it: a nullable field stores `null`, and on edit an optional field is removed. Clearing a required or defaulted field says "This field is required." at the field and sends nothing. No input takes the system fields or the tenant field.
 
-- **Create** (`/<collection>/new`) renders `create`'s input, then opens the new document.
-- **Edit** (`/<collection>/<id>/edit`) renders `update`'s input, filled from `get`, and sends only the fields that changed from what the form opened with, even if the document refetches meanwhile. A field the caller did not receive is not in the form, so a withheld value is never sent back.
-- **Delete** asks first, then shows the list. A `REFERENCED` refusal says what still refers to the document, such as "Deals still refer to this company (Company id).", and links to that list filtered to those documents. When a relation's links refer to it, it names the relation, such as "Deals still list this contact (Contacts).", and links to the parents' list, which cannot be filtered to the ones that do.
-- **Methods.** A method whose input has an `id` is an action on its document's page; one without is an action on its collection's list. Each is labelled by its name in words, with its summary beside it. Its form is its input but `id`. With no other field it is a button: a read runs at once, and a write asks first. A destructive method always asks. When it returns the page's document, the page refreshes; anything else is shown read-only.
+- **Create** (`/<collection>/new`) renders `create`'s input, then opens the new document, or the list when there is no `get`. With neither `get` nor `find`, it says what was created, with its id.
+- **Edit** (`/<collection>/<id>/edit`) needs both `get` and `update`. It renders `update`'s input, filled from `get`, and sends only the fields that changed from what the form opened with, even if the document refetches meanwhile. A field the caller did not receive is not in the form, so a withheld value is never sent back.
+- **Delete** asks first, then shows the list, or without `find` says what was deleted. A `REFERENCED` refusal says what still refers to the document, such as "Deals still refer to this company (Company id).", and links to that list filtered to those documents when it has `find`. When a relation's links refer to it, it names the relation, such as "Deals still list this contact (Contacts).", and links to the parents' list when it has `find`. That list cannot be filtered to the ones that do. A collection that is not in the catalog is named by its slug.
+- **Methods.** A method whose input has an `id` is an action on its document's page; one without is an action on its collection's list. Each is labelled by its name in words, with its summary beside it. Its form is its input but `id`. With no other field it is a button: a read runs at once, and a write asks first. A destructive method always asks. When it returns the page's document, the page refreshes by its `get`. Anything else, or any document without `get`, is shown read-only.
 - **Relations.** A relation's tab edits its `set`: it loads every link, up to the 1000 one set takes, and says so when there are more. Add a target, remove one, or change a link's fields, then save the whole set after a confirmation. A refusal keeps the edits.
 
 After a write, the admin refetches what the write could have changed: the collection's documents, lists and counts, and a relation's target, where they stand on screen. A delete empties the collection's cached lists instead, so the list it opens fetches fresh and never shows the deleted document.

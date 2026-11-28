@@ -135,36 +135,71 @@ type MethodStatics = Schemas & MethodDescription;
 type AnyOverride = Ctor<unknown> | Readonly<Record<string, Ctor<unknown>>>;
 
 /**
- * A collection, its access functions, and the classes attached to it. A
- * join collection a relation derived is an entry too, so its events, refs
- * and indexes count, but it has no slice and no use cases.
+ * A collection, its access functions, the generated operations it exposes,
+ * and the classes attached to it. A join collection a relation derived is an
+ * entry too, so its events, refs and indexes count. It exposes nothing.
  */
 type Entry = {
   readonly collection: AnyCollection;
   readonly access: AccessMap;
   readonly fields: FieldsMap;
+  readonly operations: readonly Action[];
   readonly methods: Readonly<Record<string, Ctor<unknown> & MethodStatics>>;
   readonly overrides: Readonly<Record<string, AnyOverride>>;
-  readonly join: boolean;
 };
 
 /** The relation operations Lattice generates. */
 const relationOps = ['list', 'set'] as const;
 type RelationOp = (typeof relationOps)[number];
 
+/**
+ * The operation each relation operation is exposed with: the one whose
+ * access it runs (0048).
+ */
+const exposedWith = {
+  list: 'get',
+  set: 'update',
+} as const satisfies Record<RelationOp, Action>;
+
+/** The relation operations exposed with the operations `A`. */
+type RelationOpOf<A extends Action> = {
+  [Op in RelationOp]: (typeof exposedWith)[Op] extends A ? Op : never;
+}[RelationOp];
+
+/** The relation operations exposed with `listed`. */
+function relationOpsOf(listed: readonly Action[]): readonly RelationOp[] {
+  return relationOps.filter((op) => listed.includes(exposedWith[op]));
+}
+
+/** The relations an entry exposes: all of them, or none when it exposes neither operation. */
+function relationsOf(entry: Entry): [string, AnyRelation][] {
+  return relationOpsOf(entry.operations).length === 0
+    ? []
+    : Object.entries(entry.collection.relations);
+}
+
+/** Whether an entry exposes anything. One that does not has no slice. */
+function hasSlice({ operations: listed, methods }: Entry): boolean {
+  return listed.length > 0 || Object.keys(methods).length > 0;
+}
+
 /** The entries a collection's relations add: their join collections. */
 type JoinEntries<C extends AnyCollection> = {
   [K in keyof C['relations'] as C['relations'][K]['through']['slug']]: {
     collection: C['relations'][K]['through'];
+    operations: readonly never[];
     methods: Record<never, never>;
     overrides: Record<never, never>;
-    join: true;
   };
 };
 
-/** The entries with a contract slice: all but join collections. */
+/** The entries with a contract slice: those that expose anything. */
 type Sliced<E extends Entries> = {
-  [S in keyof E as E[S]['join'] extends true ? never : S]: E[S];
+  [S in keyof E as [
+    E[S]['operations'][number] | keyof E[S]['methods'],
+  ] extends [never]
+    ? never
+    : S]: E[S];
 };
 
 type Entries = Record<string, Entry>;
@@ -354,6 +389,28 @@ type CascadeOverrideCheck<C extends AnyCollection, O> = 'delete' extends keyof O
         readonly '~error': `${C['slug']} overrides delete, so ${C['slug']}.${CascadeFields<C['schema']['shape']> & string} cannot cascade; use restrict or nullify`;
       }
   : unknown;
+
+/** Each operation and relation operation that `O` overrides and `A` leaves out. */
+type Unexposed<O, A extends Action> =
+  | Exclude<keyof O & Action, A>
+  | {
+      [R in Exclude<keyof O, Action>]: Exclude<
+        keyof O[R] & RelationOp,
+        RelationOpOf<A>
+      > extends infer Op extends string
+        ? `${R & string}.${Op}`
+        : never;
+    }[Exclude<keyof O, Action>];
+
+// An override of an operation that is not exposed would never run. A
+// rejected override adds a key its options lack, so the error names it.
+type ExposedCheck<C extends AnyCollection, O, A extends Action> = [
+  Unexposed<O, A>,
+] extends [never]
+  ? unknown
+  : {
+      readonly '~error': `${C['slug']} overrides "${Unexposed<O, A>}", which its operations do not expose`;
+    };
 
 // Each event of `Col` that `P.publish` does not take, by token.
 type Refused<Col extends AnyCollection, P extends EventPublisher> = {
@@ -629,7 +686,9 @@ type RelationList<
 
 /** One collection's contract slice: the generated operations plus its methods. */
 type Slice<E extends Entries, S extends Entry, D extends ErrorMap> = {
-  [K in Action | (keyof S['methods'] & string)]: K extends Action
+  [K in
+    | S['operations'][number]
+    | (keyof S['methods'] & string)]: K extends Action
     ? Operation<E, S, K, D>
     : Procedure<
         S['methods'][K]['input'],
@@ -637,11 +696,19 @@ type Slice<E extends Entries, S extends Entry, D extends ErrorMap> = {
         D,
         S['methods'][K]['effect']
       >;
-} & {
-  [R in keyof S['collection']['relations']]: {
-    [Op in RelationOp]: RelationOperation<E, S, R, Op, D>;
-  };
-};
+} & ([RelationOpOf<S['operations'][number]>] extends [never]
+  ? unknown
+  : {
+      [R in keyof S['collection']['relations']]: {
+        [Op in RelationOpOf<S['operations'][number]>]: RelationOperation<
+          E,
+          S,
+          R,
+          Op,
+          D
+        >;
+      };
+    });
 
 /** Each ref whose slug is not a collection of `E`, as `slug.field → target`. */
 type Unresolved<E extends Entries> = {
@@ -848,15 +915,21 @@ type OperationUseCase<
   : ReadUseCase<Operation<E, S, A, ErrorMap>, Ctx>;
 
 /** The instances of one collection's relation operations. */
-type RelationUseCases<E extends Entries, S extends Entry, Ctx> = {
-  [R in keyof S['collection']['relations']]: {
-    [Op in RelationOp]: R extends keyof S['overrides']
-      ? Op extends keyof S['overrides'][R]
-        ? Instance<S['overrides'][R][Op]>
-        : RelationUseCase<E, S, R, Op, Ctx>
-      : RelationUseCase<E, S, R, Op, Ctx>;
-  };
-};
+type RelationUseCases<E extends Entries, S extends Entry, Ctx> = [
+  RelationOpOf<S['operations'][number]>,
+] extends [never]
+  ? unknown
+  : {
+      [R in keyof S['collection']['relations']]: {
+        [Op in RelationOpOf<
+          S['operations'][number]
+        >]: R extends keyof S['overrides']
+          ? Op extends keyof S['overrides'][R]
+            ? Instance<S['overrides'][R][Op]>
+            : RelationUseCase<E, S, R, Op, Ctx>
+          : RelationUseCase<E, S, R, Op, Ctx>;
+      };
+    };
 
 /** The generated use case of relation operation `Op`: list populates. */
 type RelationUseCase<
@@ -872,7 +945,7 @@ type RelationUseCase<
 /** The instance that serves each procedure: generated, override or method. */
 type UseCases<E extends Entries, Ctx> = {
   [S in keyof Sliced<E>]: {
-    [A in Action]: A extends keyof E[S]['overrides']
+    [A in E[S]['operations'][number]]: A extends keyof E[S]['overrides']
       ? Instance<E[S]['overrides'][A]>
       : OperationUseCase<E, E[S], A, Ctx>;
   } & {
@@ -1018,26 +1091,41 @@ export class Framework<
     O extends {
       [A in keyof O]: OverrideCheck<O[A], C, A, FamilyContext<Actor>>;
     } = Record<never, never>,
+    const A extends Action = Action,
   >(
     collection: C & SlugCheck<C, E> & TenantCheck<C, TenantFields>,
     options: {
       /**
-       * Who may do what (0021): `read` (find and get), `create`, `update`,
-       * `delete`, and one per method. A missing function denies.
+       * Who may do what (0021): `read` (find, count, countBy, get, and
+       * populating a ref to this collection), each of `create`, `update` and
+       * `delete` that `operations` lists, and one per method. A missing
+       * function denies.
        */
       readonly access: AccessFns<Actor, R, C> & { readonly [P in K]: unknown };
+      /**
+       * The generated operations clients can call (0048): all of them when
+       * left out, and none when empty. A relation's `list` is exposed with
+       * `get`, and its `set` with `update`.
+       */
+      readonly operations?: readonly A[];
       readonly methods?: M;
       readonly overrides?: O;
     } & FieldsOption<Actor, C> &
-      AccessCheck<R, M, C, K> &
-      CascadeOverrideCheck<C, O>,
+      AccessCheck<R, M, C, K, A> &
+      CascadeOverrideCheck<C, O> &
+      ExposedCheck<C, O, A>,
   ): Framework<
     Actor,
     D,
     E &
       Record<
         C['slug'],
-        { collection: C; methods: M; overrides: O; join: false }
+        {
+          collection: C;
+          operations: readonly A[];
+          methods: M;
+          overrides: O;
+        }
       > &
       JoinEntries<C>,
     TenantFields
@@ -1096,6 +1184,14 @@ export class Framework<
       ) {
         throw new Error(
           `Lattice: method "${slug}.${name}" needs a summary and an effect: one sentence on what it does, and whether it is 'read', 'write' or 'destructive'`,
+        );
+      }
+    }
+    const listed: readonly Action[] = options.operations ?? actions;
+    for (const name of listed) {
+      if (!actions.includes(name)) {
+        throw new Error(
+          `Lattice: "${slug}" lists "${name}", which is not a generated operation`,
         );
       }
     }
@@ -1166,26 +1262,60 @@ export class Framework<
         );
       }
     }
+    const hidden: readonly string[] = [
+      ...actions.filter((action) => !listed.includes(action)),
+      ...relations.flatMap(([name]) =>
+        relationOps
+          .filter((op) => !listed.includes(exposedWith[op]))
+          .map((op) => `${name}.${op}`),
+      ),
+    ];
+    for (const [action, override] of Object.entries(overrides)) {
+      const names =
+        typeof override === 'function'
+          ? [action]
+          : Object.keys(override).map((op) => `${action}.${op}`);
+      for (const name of names) {
+        if (hidden.includes(name)) {
+          throw new Error(
+            `Lattice: ${slug} overrides "${name}", which its operations do not expose`,
+          );
+        }
+      }
+    }
     return new Framework<
       Actor,
       D,
       E &
         Record<
           C['slug'],
-          { collection: C; methods: M; overrides: O; join: false }
+          {
+            collection: C;
+            operations: readonly A[];
+            methods: M;
+            overrides: O;
+          }
         > &
         JoinEntries<C>,
       TenantFields
     >(this.family, this.errors, [
       ...this.entries,
-      { collection, access, fields, methods, overrides, join: false },
+      {
+        collection,
+        access,
+        fields,
+        // In one order, however the app lists them.
+        operations: actions.filter((action) => listed.includes(action)),
+        methods,
+        overrides,
+      },
       ...joins.map((join) => ({
         collection: join,
         access: {},
         fields: {},
+        operations: [],
         methods: {},
         overrides: {},
-        join: true,
       })),
     ]);
   }
@@ -1264,10 +1394,10 @@ export class Framework<
     // call it as `generated` (0036). Whether an operation is overridden is
     // decided here, once, for both.
     const slices = this.entries.flatMap((entry) => {
-      if (entry.join) return [];
+      if (!hasSlice(entry)) return [];
       const { collection, overrides } = entry;
       const ops = operations(collection.schema, collection.output);
-      const operationsOf = actions.map((action) => {
+      const operationsOf = entry.operations.map((action) => {
         // A read takes `populate`: one schema, for its input and its body.
         const populate = populateInput(
           action === 'get' || action === 'find'
@@ -1293,34 +1423,32 @@ export class Framework<
           override: typeof declared === 'function' ? declared : undefined,
         };
       });
-      const relations = Object.entries(collection.relations).map(
-        ([name, relation]) => {
-          const declared = overrides[name];
-          const opOverrides =
-            declared === undefined || typeof declared === 'function'
-              ? {}
-              : declared;
-          return {
-            name,
-            relation,
-            ops: relationOps.map((op) => ({
-              op,
-              bodyOn: (on: CollectionStore, publisher: EventPublisher) =>
-                relationBody(
-                  this.family,
-                  on,
-                  publisher,
-                  collection,
-                  name,
-                  relation,
-                  op,
-                  collections,
-                ),
-              override: opOverrides[op],
-            })),
-          };
-        },
-      );
+      const relations = relationsOf(entry).map(([name, relation]) => {
+        const declared = overrides[name];
+        const opOverrides =
+          declared === undefined || typeof declared === 'function'
+            ? {}
+            : declared;
+        return {
+          name,
+          relation,
+          ops: relationOpsOf(entry.operations).map((op) => ({
+            op,
+            bodyOn: (on: CollectionStore, publisher: EventPublisher) =>
+              relationBody(
+                this.family,
+                on,
+                publisher,
+                collection,
+                name,
+                relation,
+                op,
+                collections,
+              ),
+            override: opOverrides[op],
+          })),
+        };
+      });
       return [{ entry, ops, operationsOf, relations }];
     });
     // Only the overridden operations' bodies, on a store and a publisher:
@@ -1619,13 +1747,14 @@ function contractOf(
   const page = (doc: z.ZodObject) =>
     z.object({ docs: z.array(doc), next: z.string().nullable() });
   const slices: RuntimeContract = {};
-  for (const { collection, methods, overrides, join } of entries) {
-    if (join) continue;
+  for (const entry of entries) {
+    if (!hasSlice(entry)) continue;
+    const { collection, operations: listed, methods, overrides } = entry;
     const slice: Record<string, RuntimeProcedure | RuntimeRelation> = {};
     const ops = operations(collection.schema, collection.output);
     const doc = collection.clientOutput;
     const { slug, label } = collection;
-    for (const action of actions) {
+    for (const action of listed) {
       const output =
         action === 'count' || action === 'countBy'
           ? ops[action].output
@@ -1641,6 +1770,7 @@ function contractOf(
     // expandable outputs (0022): the output is the wide document.
     // An overridden read is plain: Lattice populates in the generated one.
     if (
+      listed.includes('get') &&
       overrides.get === undefined &&
       populateKeys(collection, 'get').length > 0
     ) {
@@ -1663,6 +1793,7 @@ function contractOf(
         .expand({ key: 'populate', fields });
     }
     if (
+      listed.includes('find') &&
       overrides.find === undefined &&
       populateKeys(collection, 'find').length > 0
     ) {
@@ -1691,11 +1822,10 @@ function contractOf(
         .input(method.input)
         .output(method.output);
     }
-    for (const [name, relation] of Object.entries(collection.relations)) {
+    for (const [name, relation] of relationsOf(entry)) {
       const declared = overrides[name];
       const { fields, wide } = expansionOf(relation.through, outputs, 'find');
-      const listed =
-        typeof declared === 'object' && declared.list !== undefined;
+      const plain = typeof declared === 'object' && declared.list !== undefined;
       const list = call.meta(
         generatedMeta({
           slug,
@@ -1703,11 +1833,11 @@ function contractOf(
           op: 'list',
           relation: name,
           target: relation.target,
-          populate: listed ? [] : Object.keys(fields),
+          populate: plain ? [] : Object.keys(fields),
         }),
       );
-      slice[name] = {
-        list: listed
+      const node: Record<RelationOp, RuntimeProcedure> = {
+        list: plain
           ? list.input(relation.list.input).output(relation.list.output)
           : list
               .input(relation.list.input)
@@ -1727,6 +1857,9 @@ function contractOf(
           .input(relation.set.input)
           .output(relation.set.output),
       };
+      slice[name] = Object.fromEntries(
+        relationOpsOf(listed).map((op) => [op, node[op]]),
+      );
     }
     slices[collection.slug] = slice;
   }
