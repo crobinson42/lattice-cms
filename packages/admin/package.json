@@ -1,6 +1,6 @@
 {
   "name": "@latticecms/admin",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "description": "An admin for a Lattice app, rendered from the catalog it serves.",
   "keywords": [
     "lattice",
