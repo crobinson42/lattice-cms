@@ -30,12 +30,12 @@ To rename a tenant field:
 3. In the same migration, rename the field on the rows that have the old one. First check that none of those rows also has a field with the new name: `$rename` overwrites it. Then check that no row still has the old one.
 4. Run `ensure()`, which creates the new indexes, then start the new version.
 
-A global collection can take a tenant only if each of its documents belongs to one tenant. To find out, follow the refs to and from each document, join rows and other global documents included. If they lead to more than one tenant, or your app shares the document in another way, do not give its collection a tenant: do not cascade to it instead, which needs no migration. To give a collection a tenant:
+A global collection can take a tenant only if each of its documents belongs to one tenant. To find out, follow the refs to and from each document, join rows and other global documents included. Do not follow a ref to a document whose collection stays global, such as a shared tag. If a document or join row of such a collection refers to this one, decide by hand whether tenants share it. If the refs lead to more than one tenant, or your app shares the document in another way, do not give its collection a tenant: do not cascade to it instead, which needs no migration. To give a collection a tenant:
 
 1. Stop every instance of the old version. It would write rows with no tenant. Then look for shared documents again.
 2. In a migration, drop the unique indexes without the tenant field. `ensure()` never drops an index, so they would still clash across tenants.
 3. In the same migration, set the tenant on every row. Do not change its refs, so a second run finds the same tenant. Decide by hand about a row that no ref ties to a tenant.
-4. At the end of the same migration, check two things, and throw if either fails. Every row has a non-empty string as its tenant, `through` rows too. And every ref to or from those rows that joins two collections with the same tenant field points at a row that exists, in the same tenant.
+4. At the end of the same migration, check two things, and throw if either fails. Every row has a non-empty string as its tenant, `through` rows too. And every ref to or from those rows that joins two collections with the same tenant field, and whose target exists, points at a row in the same tenant. If this finds a shared document, remove every tenant this migration set, `through` rows too, before you keep that collection global.
 5. Run `ensure()`, then start the new version.
 
 The README and the agent skill say that core runs on Node only, and how a browser bundle imports it. The README also says that a write through `repos` publishes no event.
