@@ -39,6 +39,8 @@ const editable = () => ({
 - Each function receives `{ actor }`, typed by the family's actor schema. `create` also receives `data`, its parsed input.
 - `read`, `update`, `delete` and a method return `boolean` or a `Where` on the collection's documents, or a promise of one. `create` returns `boolean`.
 - `true` allows every row. `false` refuses the call with `FORBIDDEN`. A `Where` limits the call to the rows that match: a row outside it is `NOT_FOUND` on get, update and delete, and `find` never returns it.
+- `operations: ['find', 'get']` beside `access` exposes only those generated operations. The rest are not in the contract, MCP, OpenAPI or the admin, and over HTTP they are `404`. Leave out an operation that nobody may call, instead of leaving out only its access function. A relation's `list` comes with `get`, and its `set` with `update`. `[]` exposes only the methods. Write the list inline, or share one as `[...] as const satisfies readonly Action[]`. Never declare one as `Action[]`, whose type holds all seven, or choose one with a condition.
+- `access` takes only the writes `operations` lists. `read` is always allowed: populating a ref to the collection uses it.
 - It fails closed. A missing function denies, and `access: {}` denies everything. An override uses the function of the action it replaces.
 - An access `Where` is ANDed with the caller's `where` and the tenant clause. A caller can only narrow it.
 
@@ -50,8 +52,8 @@ A filter on the actor narrows a global collection to the caller's organization, 
     // A member reads the memberships of the organization it acts in: its
     // team, for a team list or an owner picker. Support reads every one.
     // An organization switcher uses /auth organizations instead, since /rpc
-    // needs an organization first. No create, update or delete: only
-    // trusted code writes them.
+    // needs an organization first. Only trusted code writes them.
+    operations: ['find', 'count', 'countBy', 'get'],
     access: {
       read: ({ actor }) =>
         'support' in actor
@@ -93,5 +95,7 @@ A deal outside the scope is `null` there, as it is `NOT_FOUND` to a client. The 
 
 - A `Where` that names a field the collection lacks does not compile: TypeScript says the object is not assignable to `boolean | Where<...>`.
 - A key that is not an action or a method fails `.collection()` with `'~error'`: `"publish" is not an action of deals`.
+- An access function for a write that `operations` leaves out fails with `'~error'` too. Remove it, or list the write. With several such keys, TypeScript may name the type `AccessError<…>` and not the keys.
+- An override of an operation that `operations` leaves out fails to compile, and throws `deals overrides "delete", which its operations do not expose`.
 - A method with no access function fails with `deals.close has no access function; it is always FORBIDDEN`.
 - At runtime, a refusal is `FORBIDDEN`, logged once, and a row outside the filter is `NOT_FOUND`.

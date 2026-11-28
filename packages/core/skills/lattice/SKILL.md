@@ -54,7 +54,7 @@ A new field on an existing collection is a schema change. When stored documents 
 
 ### 2. Access
 
-Every collection has an `access` map at composition. A scaffolded collection is open to any signed-in caller. Tighten it to the story. Read [references/access.md](references/access.md).
+Every collection has an `access` map at composition. A scaffolded collection is open to any signed-in caller. Tighten it to the story. When clients need only some of the generated operations, list them in `operations`. Read [references/access.md](references/access.md).
 
 ### 3. Tenancy
 
