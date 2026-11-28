@@ -64,25 +64,43 @@ export type KindOf<V> = [Unbrand<Exclude<V, null | undefined>>] extends [
             : 'other'
   : never;
 
-type Operand<Op extends Operator, B> = Op extends 'eq' | 'ne'
-  ? B | null
-  : Op extends 'in' | 'nin'
-    ? readonly (B | null)[]
-    : Op extends 'contains'
-      ? string
-      : Op extends 'exists'
-        ? boolean
-        : Op extends 'has' | 'nhas'
-          ? B extends readonly (infer E)[]
-            ? Exclude<E, null | undefined>
-            : never
-          : B;
+/** The operators each kind allows, from the table above. */
+type OperatorsOf = {
+  [K in Kind]: {
+    [Op in Operator]: K extends (typeof operators)[Op][number] ? Op : never;
+  }[Operator];
+};
+
+type ElementOf<B> = B extends readonly (infer E)[]
+  ? Exclude<E, null | undefined>
+  : never;
+
+/**
+ * Each operator's operand, for a field whose values are `B`. `FieldWhere`
+ * looks operands up here and operators up in `OperatorsOf`. Conditional
+ * types that work them out per field cost core's check 116k more type
+ * instantiations.
+ */
+interface Operands<B> {
+  readonly eq: B | null;
+  readonly ne: B | null;
+  readonly in: readonly (B | null)[];
+  readonly nin: readonly (B | null)[];
+  readonly gt: B;
+  readonly gte: B;
+  readonly lt: B;
+  readonly lte: B;
+  readonly contains: string;
+  readonly has: ElementOf<B>;
+  readonly nhas: ElementOf<B>;
+  readonly exists: boolean;
+}
 
 /** The operators one field allows, typed from its value. */
 export type FieldWhere<V> = {
-  readonly [Op in Operator as KindOf<V> extends (typeof operators)[Op][number]
-    ? Op
-    : never]?: Operand<Op, Exclude<V, null | undefined>>;
+  readonly [Op in OperatorsOf[KindOf<V>]]?: Operands<
+    Exclude<V, null | undefined>
+  >[Op];
 };
 
 /**
