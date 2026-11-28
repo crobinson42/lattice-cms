@@ -389,23 +389,38 @@ describe('deals in a browser', () => {
       .getByRole('row', { name: /Ana Diaz/ })
       .getByRole('button', { name: 'Remove' })
       .click();
-    expect(
-      await sentSet(page, () =>
-        page
-          .getByRole('alertdialog')
-          .getByRole('button', { name: 'Remove' })
-          .click(),
-      ),
-    ).toEqual({
-      input: { id: ids.order, links: [{ contactsId: ids.ben, role: 'other' }] },
-    });
-    await expect
-      .poll(() => section.getByRole('link', { name: 'Ana Diaz' }).count())
-      .toBe(0);
-    await expect
-      .poll(() => page.evaluate(() => document.activeElement?.textContent))
-      .toBe('Add contact');
-  });
+    // On a slow machine a frame can come before React enables Add contact
+    // again, and a disabled button cannot take focus.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 10 });
+    try {
+      expect(
+        await sentSet(page, () =>
+          page
+            .getByRole('alertdialog')
+            .getByRole('button', { name: 'Remove' })
+            .click(),
+        ),
+      ).toEqual({
+        input: {
+          id: ids.order,
+          links: [{ contactsId: ids.ben, role: 'other' }],
+        },
+      });
+      await expect
+        .poll(() => section.getByRole('link', { name: 'Ana Diaz' }).count(), {
+          timeout: 10_000,
+        })
+        .toBe(0);
+      await expect
+        .poll(() => page.evaluate(() => document.activeElement?.textContent), {
+          timeout: 10_000,
+        })
+        .toBe('Add contact');
+    } finally {
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    }
+  }, 30_000);
 
   it('says a deal closed in another tab once, without a success', async () => {
     const page = await signedIn('max', `/deals/${ids.order}`);

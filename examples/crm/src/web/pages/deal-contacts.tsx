@@ -6,7 +6,7 @@ import {
 import { toast } from '@shadalaya/react/toast';
 import { asResult } from '@ts-pf/client';
 import { PlusIcon, XIcon } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import useSWR from 'swr';
 import { type ApiError, useApi } from '../api.js';
 import { CompanyInline } from '../resources/companies/company-inline.js';
@@ -164,8 +164,20 @@ export function DealContacts({
   };
 
   const [adding, setAdding] = useState(false);
-  // Where focus goes after a remove: the row and its button are gone.
+  // Where focus goes after a remove: the row and its button are gone. Add
+  // contact is disabled while saving and cannot take focus, so wait until
+  // it is enabled on the page. As the row's dialog unmounts, its focus
+  // manager hands focus back: move it a frame later.
   const add = useRef<HTMLButtonElement>(null);
+  const [removed, setRemoved] = useState(false);
+  useEffect(() => {
+    if (!removed || saving) return;
+    const frame = requestAnimationFrame(() => {
+      add.current?.focus();
+      setRemoved(false);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [removed, saving]);
   const addContact = (
     <Button
       ref={add}
@@ -257,12 +269,7 @@ export function DealContacts({
                     (current) => withoutContact(current, row.link.contactsId),
                     'after',
                   );
-                  // The row, its button and the dialog go with it, and the
-                  // dialog's focus manager hands focus back as it unmounts:
-                  // move it once that frame is done.
-                  if (saved === 'saved') {
-                    requestAnimationFrame(() => add.current?.focus());
-                  }
+                  if (saved === 'saved') setRemoved(true);
                   return saved === 'saved' || saved === 'handled'
                     ? undefined
                     : saved.message;
