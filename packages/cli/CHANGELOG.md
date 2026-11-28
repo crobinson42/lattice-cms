@@ -1,5 +1,17 @@
 # @latticecms/cli
 
+## 0.7.0
+
+### Minor Changes
+
+- [#24](https://github.com/crobinson42/lattice-cms/pull/24) [`9e0e08a`](https://github.com/crobinson42/lattice-cms/commit/9e0e08adcdb5974b28b69dfb16c8225b494336aa) Thanks [@crobinson42](https://github.com/crobinson42)! - **Breaking.** Needs `@latticecms/core` 0.10. Upgrade them together, and follow core 0.10.0's migration steps first. It is a minor release, so `^0.9.0` of the store and `^0.6.0` of the CLI do not pick it up alone.
+
+### Patch Changes
+
+- Updated dependencies [[`9e0e08a`](https://github.com/crobinson42/lattice-cms/commit/9e0e08adcdb5974b28b69dfb16c8225b494336aa), [`9791bf7`](https://github.com/crobinson42/lattice-cms/commit/9791bf764817ffedfff85a71fbd4edc8d7614283)]:
+  - @latticecms/store-mongo@0.10.0
+  - @latticecms/core@0.10.0
+
 ## 0.6.1
 
 ### Patch Changes
