@@ -159,6 +159,27 @@ describe('Where type', () => {
       });
     });
   });
+
+  it('works in code that is generic over the document', () => {
+    typeOnly(() => {
+      const ownedBy = <D extends { ownerId: string }>(id: string) =>
+        ({ ownerId: { eq: id } }) as Where<D>;
+      const nothing = <D>(): Where<D> => ({ or: [] });
+      const everything = <D>(): Where<D> => ({ and: [] });
+      return [ownedBy, nothing, everything];
+    });
+  });
+
+  it('is not a Where of a document whose field has another kind', () => {
+    typeOnly(() => {
+      const byTag: Where<{ tags: string }> = { tags: { eq: 'x' } };
+      // @ts-expect-error eq is not an operator of an array
+      const array: Where<{ tags: string[] }> = byTag;
+      // @ts-expect-error a string or a number takes exists only
+      const mixed: Where<{ tags: string | number }> = byTag;
+      return [array, mixed];
+    });
+  });
 });
 
 /** The paths `parseWhere` reports, or none when the value parses. */

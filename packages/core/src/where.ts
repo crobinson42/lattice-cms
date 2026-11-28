@@ -64,21 +64,13 @@ export type KindOf<V> = [Unbrand<Exclude<V, null | undefined>>] extends [
             : 'other'
   : never;
 
-/** The operators each kind allows, from the table above. */
-type OperatorsOf = {
-  [K in Kind]: {
-    [Op in Operator]: K extends (typeof operators)[Op][number] ? Op : never;
-  }[Operator];
-};
-
 type ElementOf<B> = B extends readonly (infer E)[]
   ? Exclude<E, null | undefined>
   : never;
 
 /**
- * Each operator's operand, for a field whose values are `B`. `FieldWhere`
- * looks operands up here and operators up in `OperatorsOf`. Conditional
- * types that work them out per field cost core's check 116k more type
+ * Each operator's operand, for a field whose values are `B`. A conditional
+ * type that works it out per operator costs core's check 75k more type
  * instantiations.
  */
 interface Operands<B> {
@@ -96,11 +88,16 @@ interface Operands<B> {
   readonly exists: boolean;
 }
 
-/** The operators one field allows, typed from its value. */
+/**
+ * The operators one field allows, typed from its value. The `as` clause
+ * costs more than a list of each kind's operators would. It keeps
+ * `{ or: [] }` a `Where<D>` in generic code, a `Where` of one document from
+ * passing as another's, and an operator missing from `Operands` an error.
+ */
 export type FieldWhere<V> = {
-  readonly [Op in OperatorsOf[KindOf<V>]]?: Operands<
-    Exclude<V, null | undefined>
-  >[Op];
+  readonly [Op in Operator as KindOf<V> extends (typeof operators)[Op][number]
+    ? Op
+    : never]?: Operands<Exclude<V, null | undefined>>[Op];
 };
 
 /**
