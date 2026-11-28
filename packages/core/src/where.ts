@@ -91,8 +91,9 @@ interface Operands<B> {
 /**
  * The operators one field allows, typed from its value. The `as` clause
  * costs more than a list of each kind's operators would. It keeps
- * `{ or: [] }` a `Where<D>` in generic code, a `Where` of one document from
- * passing as another's, and an operator missing from `Operands` an error.
+ * `{ or: [] }` a `Where<D>` in generic code. It makes direct assignment
+ * between two `Where`s an error when a shared field has different types,
+ * and an operator missing from `Operands` an error.
  */
 export type FieldWhere<V> = {
   readonly [Op in Operator as KindOf<V> extends (typeof operators)[Op][number]

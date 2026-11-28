@@ -170,12 +170,12 @@ describe('Where type', () => {
     });
   });
 
-  it('is not a Where of a document whose field has another kind', () => {
+  it('is not a Where of a document whose field has another type', () => {
     typeOnly(() => {
       const byTag: Where<{ tags: string }> = { tags: { eq: 'x' } };
-      // @ts-expect-error eq is not an operator of an array
+      // @ts-expect-error string is not string[]
       const array: Where<{ tags: string[] }> = byTag;
-      // @ts-expect-error a string or a number takes exists only
+      // @ts-expect-error string | number is not string
       const mixed: Where<{ tags: string | number }> = byTag;
       return [array, mixed];
     });
