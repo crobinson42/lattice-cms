@@ -3,14 +3,23 @@ import type { AnyCollection } from './collection.js';
 import type { AnyWhere } from './where.js';
 
 /**
- * What `tenantOf` returns for a platform actor, such as support staff: the
- * call reads across tenants. A bypass is read-only on tenanted collections,
- * and each bypassed scope is logged (0024).
+ * What a `tenantOf` entry returns for a platform actor, such as support
+ * staff: the call reads across that field's tenants. A bypass is read-only
+ * on the field's collections, and each bypassed scope is logged (0047).
  */
 const bypass: unique symbol = Symbol('lattice.tenancy.bypass');
 
-/** What a family's `tenantOf` returns: a tenant id, or `tenancy.bypass`. */
-export type Tenant = string | typeof bypass;
+/**
+ * What a `tenantOf` entry returns for an actor with no tenant of that kind,
+ * such as an anonymous one: the field's collections are FORBIDDEN (0047).
+ */
+const none: unique symbol = Symbol('lattice.tenancy.none');
+
+/**
+ * What an entry of a family's `tenantOf` returns: a tenant id,
+ * `tenancy.bypass` or `tenancy.none`.
+ */
+export type Tenant = string | typeof bypass | typeof none;
 
 /**
  * A collection's filter for one call: what `Repo` calls run under. It is the
@@ -69,10 +78,13 @@ export function tenantShapes(tenant: string | undefined): {
       };
 }
 
-/** The filter that keeps a call inside one tenant, or none. */
+/**
+ * The filter that keeps a call inside one tenant, or undefined. It does not
+ * take `tenancy.none`, so a refused call cannot read as one without a clause.
+ */
 export function tenantClause(
   collection: AnyCollection,
-  tenant: Tenant | undefined,
+  tenant: Exclude<Tenant, typeof none> | undefined,
 ): AnyWhere | undefined {
   const field = collection.tenant;
   if (field === undefined || tenant === undefined || tenant === bypass) {
@@ -110,7 +122,7 @@ function scope<C extends Tenanted>(
   if (collection.tenant === undefined) {
     throw new Error(`Lattice: "${collection.slug}" has no tenant field`);
   }
-  // As tenantOf's answer: an undefined tenant would drop the tenant clause.
+  // As a tenantOf entry's answer: an undefined tenant would drop the tenant clause.
   if (typeof tenantId !== 'string' || tenantId === '') {
     throw new Error(
       `Lattice: tenancy.scope was given ${JSON.stringify(tenantId) ?? String(tenantId)} for "${collection.slug}"; it must be a non-empty string`,
@@ -123,8 +135,12 @@ function scope<C extends Tenanted>(
   );
 }
 
-/** Tenancy for server code: the platform bypass, and a tenant's scope. */
+/**
+ * Tenancy: what a `tenantOf` entry returns in place of an id, and a tenant's
+ * scope for server code.
+ */
 export const tenancy: {
   readonly bypass: typeof bypass;
+  readonly none: typeof none;
   readonly scope: typeof scope;
-} = { bypass, scope };
+} = { bypass, none, scope };

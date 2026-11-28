@@ -78,7 +78,7 @@ export type Actor = z.output<typeof actor>;
 export const AppUseCase = family({
   actor,
   actorId: (actor) => actor.userId,
-  tenantOf: (actor) => actor.organizationId,
+  tenantOf: { organizationId: (actor) => actor.organizationId },
 });
 ```
 

@@ -12,7 +12,9 @@ import {
   family,
   framework,
   MemoryStore,
+  many,
   type Repo,
+  ref,
   tenancy,
   unscoped,
 } from './index.js';
@@ -24,8 +26,10 @@ const Tenanted = family({
     support: z.boolean().optional(),
   }),
   actorId: (actor) => actor.userId,
-  tenantOf: (actor) =>
-    actor.support === true ? tenancy.bypass : actor.organizationId,
+  tenantOf: {
+    organizationId: (actor) =>
+      actor.support === true ? tenancy.bypass : actor.organizationId,
+  },
 });
 
 const Notes = collection('notes', {
@@ -434,13 +438,626 @@ describe('events and logs', () => {
   });
 });
 
-describe('a tenantOf that returns no tenant', () => {
-  /** A framework whose family's tenantOf returns `tenant` for every actor. */
+describe('two tenant fields', () => {
+  const Jobs = collection('jobs', {
+    schema: z.object({ title: z.string() }),
+    tenant: 'organizationId',
+  });
+  const Applications = collection('applications', {
+    schema: z.object({ jobId: ref('jobs') }),
+    tenant: 'professionalId',
+  });
+  const Bookmarks = collection('bookmarks', {
+    schema: z.object({ jobId: ref('jobs') }),
+    tenant: 'professionalId',
+  });
+  function marketplace() {
+    const asked: string[] = [];
+    const checked: string[] = [];
+    const TwoSided = family({
+      actor: z.object({
+        userId: z.string(),
+        organizationId: z.string().optional(),
+        professionalId: z.string().optional(),
+        auditor: z.boolean().optional(),
+      }),
+      actorId: (actor) => actor.userId,
+      tenantOf: {
+        organizationId: (actor) => {
+          asked.push('organizationId');
+          return actor.auditor === true
+            ? tenancy.bypass
+            : (actor.organizationId ?? tenancy.none);
+        },
+        professionalId: (actor) => {
+          asked.push('professionalId');
+          return actor.professionalId ?? tenancy.none;
+        },
+      },
+    });
+    const access = {
+      read: () => {
+        checked.push('read');
+        return true;
+      },
+      create: () => {
+        checked.push('create');
+        return true;
+      },
+      update: () => true,
+      delete: () => true,
+    };
+    const built = framework({ family: TwoSided })
+      .collection(Jobs, { access })
+      .collection(Applications, { access })
+      .collection(Bookmarks, { access })
+      .collection(Labels, { access })
+      .build({
+        store: new MemoryStore(),
+        events: { async publish(_event: object) {} },
+      });
+    const logger = new MemoryLogger();
+    const as = (actor: Parameters<typeof built.context>[0]['actor']) =>
+      createLocalClient(built.app, { context: { actor, logger } });
+    return {
+      ...built,
+      asked,
+      checked,
+      logger,
+      as,
+      org: as({ userId: 'a', organizationId: 'o1' }),
+      pro: as({ userId: 'p', professionalId: 'p1' }),
+      both: as({ userId: 'b', organizationId: 'o1', professionalId: 'p1' }),
+      auditor: as({ userId: 'x', auditor: true }),
+      anonymous: as({ userId: 'anonymous' }),
+    };
+  }
+
+  it('each collection is scoped and stamped by its own field', async () => {
+    const { both, repos } = marketplace();
+    const job = await both.jobs.create({ title: 'Nurse' });
+    const application = await both.applications.create({ jobId: job.id });
+
+    expect(job.organizationId).toBe('o1');
+    expect(application.professionalId).toBe('p1');
+    await repos.applications.insert(
+      { jobId: job.id },
+      tenancy.scope(Applications, 'p2'),
+    );
+    expect((await both.applications.find({})).docs).toEqual([application]);
+  });
+
+  it('none is FORBIDDEN on its collections only, before access is asked', async () => {
+    const { anonymous, org, pro, repos, checked } = marketplace();
+    await repos.jobs.insert({ title: 'Nurse' }, tenancy.scope(Jobs, 'o1'));
+    await repos.labels.insert({ name: 'public' }, unscoped);
+
+    for (const call of [
+      () => anonymous.jobs.find({}),
+      () => anonymous.jobs.count({}),
+      () => anonymous.jobs.countBy({ field: 'title' }),
+      () => anonymous.jobs.get({ id: 'x' }),
+      () => anonymous.jobs.create({ title: 'Doctor' }),
+      () => anonymous.jobs.update({ id: 'x', title: 'Doctor' }),
+      () => anonymous.jobs.delete({ id: 'x' }),
+      () => pro.jobs.find({}),
+      () => org.applications.find({}),
+    ]) {
+      expect(await codeOf(call())).toBe('FORBIDDEN');
+    }
+    expect(checked).toEqual([]);
+    expect((await repos.jobs.find({}, unscoped)).docs).toHaveLength(1);
+    expect((await anonymous.labels.find({})).docs).toHaveLength(1);
+  });
+
+  it('a populated ref into a collection with none is withheld', async () => {
+    const { both, pro } = marketplace();
+    const job = await both.jobs.create({ title: 'Nurse' });
+    const { id } = await both.applications.create({ jobId: job.id });
+
+    expect(
+      (await pro.applications.get({ id, populate: ['jobId'] })).jobId,
+    ).toEqual({ id: job.id });
+    expect(
+      (await both.applications.get({ id, populate: ['jobId'] })).jobId,
+    ).toMatchObject({ title: 'Nurse' });
+  });
+
+  it('a bypass of one field does not bypass another', async () => {
+    const { both, auditor } = marketplace();
+    const job = await both.jobs.create({ title: 'Nurse' });
+    await both.applications.create({ jobId: job.id });
+
+    expect((await auditor.jobs.find({})).docs).toHaveLength(1);
+    expect(await codeOf(auditor.jobs.delete({ id: job.id }))).toBe('FORBIDDEN');
+    expect(await codeOf(auditor.applications.find({}))).toBe('FORBIDDEN');
+  });
+
+  it('keeps one answer per field for the life of a context', async () => {
+    const { context, asked } = marketplace();
+    const { access } = context({
+      actor: { userId: 'b', organizationId: 'o1', professionalId: 'p1' },
+      logger: new MemoryLogger(),
+    });
+
+    const jobs = await access.scope(Jobs, 'read');
+    const applications = await access.scope(Applications, 'read');
+    const bookmarks = await access.scope(Bookmarks, 'read');
+    await access.scope(Jobs, 'update');
+
+    expect([jobs.tenantId, applications.tenantId, bookmarks.tenantId]).toEqual([
+      'o1',
+      'p1',
+      'p1',
+    ]);
+    expect(asked).toEqual(['organizationId', 'professionalId']);
+  });
+
+  it('a log line carries the tenant of its own collection, and asks no other', async () => {
+    const { both, auditor, anonymous, logger, asked } = marketplace();
+    await both.applications.find({});
+    expect(new Set(asked)).toEqual(new Set(['professionalId']));
+    await both.jobs.find({});
+    await both.labels.find({});
+    await auditor.jobs.find({});
+    await codeOf(anonymous.jobs.find({}));
+
+    const lines = logger.records.filter(
+      (record) => record.message !== 'tenancy.bypass',
+    );
+    expect(
+      lines.map(({ fields }) => [
+        fields?.collection,
+        fields?.tenantId,
+        fields?.tenancy,
+      ]),
+    ).toEqual([
+      ['applications', 'p1', undefined],
+      ['jobs', 'o1', undefined],
+      ['labels', undefined, undefined],
+      ['jobs', undefined, 'bypass'],
+      ['jobs', undefined, 'none'],
+    ]);
+  });
+
+  it('a log line for a rejected input carries its collection’s tenant', async () => {
+    const { both, logger, asked } = marketplace();
+    // Past the input schema, so ts-pf refuses it before any family runs.
+    const input = JSON.parse('{"limit":"many"}');
+    await expect(both.applications.find(input)).rejects.toThrow();
+
+    expect(logger.records.map(({ fields }) => fields)).toMatchObject([
+      { collection: 'applications', tenantId: 'p1', outcome: 'refused' },
+    ]);
+    expect(new Set(asked)).toEqual(new Set(['professionalId']));
+  });
+
+  it('a restrict does not see a row of another tenant field', async () => {
+    const { org, repos } = marketplace();
+    const job = await org.jobs.create({ title: 'Nurse' });
+    const p1 = tenancy.scope(Bookmarks, 'p1');
+    const bookmark = await repos.bookmarks.insert({ jobId: job.id }, p1);
+
+    await org.jobs.delete({ id: job.id });
+
+    expect(await repos.bookmarks.get(bookmark.id, p1)).toEqual(bookmark);
+  });
+
+  it('a cascade or nullify between two tenant fields throws at build()', () => {
+    const events = { async publish(_event: object) {} };
+    const store = new MemoryStore();
+    const Two = family({
+      actor: z.object({ userId: z.string() }),
+      actorId: (actor) => actor.userId,
+      tenantOf: {
+        organizationId: () => tenancy.none,
+        professionalId: () => tenancy.none,
+      },
+    });
+    const Shifts = collection('shifts', {
+      schema: z.object({ jobId: ref('jobs', { onDelete: 'cascade' }) }),
+      tenant: 'professionalId',
+    });
+    const Reminders = collection('reminders', {
+      schema: z.object({
+        jobId: ref('jobs', { onDelete: 'nullify' }).optional(),
+      }),
+      tenant: 'professionalId',
+    });
+    const Skills = collection('skills', {
+      schema: z.object({ name: z.string() }),
+      tenant: 'professionalId',
+      relations: {
+        jobs: many('jobs', { through: 'skill_jobs', onDelete: 'cascade' }),
+      },
+    });
+    const app = framework({ family: Two }).collection(Jobs, { access: {} });
+
+    expect(() =>
+      app.collection(Shifts, { access: {} }).build({ store, events }),
+    ).toThrow(
+      '"shifts.jobId" cannot cascade: "shifts" is tenanted by "professionalId" and "jobs" by "organizationId"',
+    );
+    expect(() =>
+      app.collection(Reminders, { access: {} }).build({ store, events }),
+    ).toThrow('"reminders.jobId" cannot nullify');
+    expect(() =>
+      app.collection(Skills, { access: {} }).build({ store, events }),
+    ).toThrow('"skills.jobs" ("skill_jobs.jobsId") cannot cascade');
+  });
+
+  it('two names for one kind of tenant keep restrict inside it', async () => {
+    const Projects = collection('projects', {
+      schema: z.object({ name: z.string() }),
+      tenant: 'organizationId',
+    });
+    const Tasks = collection('tasks', {
+      schema: z.object({ projectId: ref('projects') }),
+      tenant: 'orgId',
+    });
+    const access = { read: () => true, create: () => true, delete: () => true };
+    const { app, repos } = framework({
+      family: family({
+        actor: z.object({ userId: z.string(), org: z.string() }),
+        actorId: (actor) => actor.userId,
+        tenantOf: {
+          organizationId: (actor) => actor.org,
+          orgId: (actor) => actor.org,
+        },
+      }),
+    })
+      .collection(Projects, { access })
+      .collection(Tasks, { access })
+      .build({
+        store: new MemoryStore(),
+        events: { async publish(_event: object) {} },
+      });
+    const org = createLocalClient(app, {
+      context: {
+        actor: { userId: 'a', org: 'o1' },
+        logger: new MemoryLogger(),
+      },
+    });
+    const { id } = await org.projects.create({ name: 'Site' });
+    const own = await org.tasks.create({ projectId: id });
+    const o2 = tenancy.scope(Tasks, 'o2');
+    const other = await repos.tasks.insert({ projectId: id }, o2);
+
+    expect(await codeOf(org.projects.delete({ id }))).toBe('REFERENCED');
+    await repos.tasks.remove(own.id, unscoped);
+    await org.projects.delete({ id });
+    expect(await repos.tasks.get(other.id, o2)).toEqual(other);
+  });
+
+  it.each(['restrict', 'cascade', 'nullify'] as const)(
+    'a cascade through a global collection to a %s from a tenanted one throws at build()',
+    (onDelete) => {
+      const schema = z.object({
+        projectId: ref('projects', { onDelete: 'cascade' }),
+      });
+      const Projects = collection('projects', {
+        schema: z.object({ name: z.string() }),
+        tenant: 'organizationId',
+      });
+      const Threads = collection('threads', { schema });
+      // A second global step, so the walk must go past the first.
+      const Topics = collection('topics', {
+        schema: z.object({
+          threadId: ref('threads', { onDelete: 'cascade' }),
+        }),
+      });
+      const Messages = collection('messages', {
+        schema: z.object({ topicId: ref('topics', { onDelete }).optional() }),
+        tenant: 'organizationId',
+      });
+      const ports = {
+        store: new MemoryStore(),
+        events: { async publish(_event: object) {} },
+      };
+      // A tenanted collection may cascade to a global one.
+      const app = framework({ family: Tenanted })
+        .collection(Projects, { access: {} })
+        .collection(Threads, { access: {} })
+        .collection(Topics, { access: {} });
+      expect(() => app.build(ports)).not.toThrow();
+
+      expect(() =>
+        app.collection(Messages, { access: {} }).build(ports),
+      ).toThrow(
+        '"messages.topicId" refers to "topics", which is global, and deleting from "projects" cascades to it by "threads.projectId", then "topics.threadId".',
+      );
+    },
+  );
+
+  it.each(['restrict', 'cascade', 'nullify'] as const)(
+    'a cascaded row stored without its tenant fails the delete before a %s',
+    async (onDelete) => {
+      const Folders = collection('folders', {
+        schema: z.object({ name: z.string() }),
+      });
+      const Files = collection('files', {
+        schema: z.object({ folderId: ref('folders', { onDelete: 'cascade' }) }),
+        tenant: 'organizationId',
+      });
+      const Comments = collection('comments', {
+        schema: z.object({ fileId: ref('files', { onDelete }).optional() }),
+        tenant: 'organizationId',
+      });
+      const store = new MemoryStore();
+      const { app, repos } = framework({ family: Tenanted })
+        .collection(Folders, {
+          access: { create: () => true, delete: () => true },
+        })
+        .collection(Files, { access: {} })
+        .collection(Comments, { access: {} })
+        .build({ store, events: { async publish(_event: object) {} } });
+      const client = createLocalClient(app, {
+        context: {
+          actor: { userId: 'a', organizationId: 'o1' },
+          logger: new MemoryLogger(),
+        },
+      });
+      const folder = await client.folders.create({ name: 'Legacy' });
+      const at = new Date().toISOString();
+      await store.insert('files', {
+        id: 'f1',
+        folderId: folder.id,
+        createdAt: at,
+        updatedAt: at,
+      });
+      const o2 = tenancy.scope(Comments, 'o2');
+      const comment = await repos.comments.insert({ fileId: 'f1' }, o2);
+
+      await expect(client.folders.delete({ id: folder.id })).rejects.toThrow(
+        'Lattice: "files.f1" has no organizationId',
+      );
+      expect(await repos.comments.get(comment.id, o2)).toEqual(comment);
+      expect(await store.get('files', 'f1')).not.toBeNull();
+      expect(await repos.folders.get(folder.id, unscoped)).not.toBeNull();
+    },
+  );
+
+  it('a cascade to a global collection throws for each kind of ref from a tenanted one', () => {
+    const Two = family({
+      actor: z.object({ userId: z.string() }),
+      actorId: (actor) => actor.userId,
+      tenantOf: {
+        organizationId: () => tenancy.none,
+        professionalId: () => tenancy.none,
+      },
+    });
+    const ports = {
+      store: new MemoryStore(),
+      events: { async publish(_event: object) {} },
+    };
+    const Projects = collection('projects', {
+      schema: z.object({ name: z.string() }),
+      tenant: 'organizationId',
+    });
+    const Threads = collection('threads', {
+      schema: z.object({
+        projectId: ref('projects', { onDelete: 'cascade' }),
+      }),
+    });
+    const Digests = collection('digests', {
+      schema: z.object({ threadIds: z.array(ref('threads')) }),
+      tenant: 'organizationId',
+    });
+    const Members = collection('members', {
+      schema: z.object({ name: z.string() }),
+      tenant: 'organizationId',
+      relations: { follows: many('threads', { through: 'member_threads' }) },
+    });
+    const Pros = collection('pros', {
+      schema: z.object({ threadId: ref('threads') }),
+      tenant: 'professionalId',
+    });
+    const Pinned = collection('projects', {
+      schema: z.object({ threadId: ref('threads').optional() }),
+      tenant: 'organizationId',
+    });
+    const app = framework({ family: Two })
+      .collection(Projects, { access: {} })
+      .collection(Threads, { access: {} });
+
+    // A list of ids.
+    expect(() => app.collection(Digests, { access: {} }).build(ports)).toThrow(
+      '"digests.threadIds" refers to "threads"',
+    );
+    // A many() join, which the error names by its relation.
+    expect(() => app.collection(Members, { access: {} }).build(ports)).toThrow(
+      '"members.follows" ("member_threads.threadsId") refers to "threads"',
+    );
+    // Another tenant field than the root's.
+    expect(() => app.collection(Pros, { access: {} }).build(ports)).toThrow(
+      '"pros.threadId" refers to "threads"',
+    );
+    // Back to the root.
+    expect(() =>
+      framework({ family: Two })
+        .collection(Pinned, { access: {} })
+        .collection(Threads, { access: {} })
+        .build(ports),
+    ).toThrow('"projects.threadId" refers to "threads"');
+  });
+
+  it('a global collection under a tenanted one builds when no tenant’s delete cascades to it', () => {
+    const Projects = collection('projects', {
+      schema: z.object({ name: z.string() }),
+      tenant: 'organizationId',
+    });
+    const Boards = collection('boards', {
+      schema: z.object({ name: z.string() }),
+    });
+    const Threads = collection('threads', {
+      schema: z.object({
+        boardId: ref('boards', { onDelete: 'cascade' }),
+        projectId: ref('projects'),
+        pinnedId: ref('projects', { onDelete: 'nullify' }).optional(),
+      }),
+    });
+    const Messages = collection('messages', {
+      schema: z.object({ threadId: ref('threads', { onDelete: 'cascade' }) }),
+      tenant: 'organizationId',
+    });
+    const app = framework({ family: Tenanted })
+      .collection(Projects, { access: {} })
+      .collection(Boards, { access: {} })
+      .collection(Threads, { access: {} })
+      .collection(Messages, { access: {} });
+
+    expect(() =>
+      app.build({
+        store: new MemoryStore(),
+        events: { async publish(_event: object) {} },
+      }),
+    ).not.toThrow();
+  });
+
+  it('a cascaded row without its tenant is deleted with its global children', async () => {
+    const Folders = collection('folders', {
+      schema: z.object({ name: z.string() }),
+    });
+    const Files = collection('files', {
+      schema: z.object({ folderId: ref('folders', { onDelete: 'cascade' }) }),
+      tenant: 'organizationId',
+    });
+    const Previews = collection('previews', {
+      schema: z.object({ fileId: ref('files', { onDelete: 'cascade' }) }),
+    });
+    const store = new MemoryStore();
+    const { app, repos } = framework({ family: Tenanted })
+      .collection(Folders, { access: { delete: () => true } })
+      .collection(Files, { access: {} })
+      .collection(Previews, { access: {} })
+      .build({ store, events: { async publish(_event: object) {} } });
+    const folder = await repos.folders.insert({ name: 'Legacy' }, unscoped);
+    const at = new Date().toISOString();
+    await store.insert('files', {
+      id: 'f1',
+      folderId: folder.id,
+      createdAt: at,
+      updatedAt: at,
+    });
+    const preview = await repos.previews.insert({ fileId: 'f1' }, unscoped);
+
+    await createLocalClient(app, {
+      context: {
+        actor: { userId: 'a', organizationId: 'o1' },
+        logger: new MemoryLogger(),
+      },
+    }).folders.delete({ id: folder.id });
+
+    expect(await store.get('files', 'f1')).toBeNull();
+    expect(await repos.previews.get(preview.id, unscoped)).toBeNull();
+  });
+
+  it('a scope does not take its tenant from an inherited property', async () => {
+    const { context } = marketplace();
+    const { access } = context({
+      actor: { userId: 'a' },
+      logger: new MemoryLogger(),
+    });
+    // Never composed, so .collection() has not checked its tenant field.
+    const Odd = collection('odd', {
+      schema: z.object({ title: z.string() }),
+      tenant: 'toString',
+    });
+    expect(await codeOf(access.scope(Odd, 'read'))).not.toBe('FORBIDDEN');
+  });
+});
+
+// The README's "Anonymous reads" recipe, with a method and a relation.
+describe('an anonymous actor', () => {
+  const member = z.strictObject({
+    userId: z.string(),
+    organizationId: z.string(),
+  });
+  const anonymous = z.strictObject({ anonymous: z.literal(true) });
+  const actorSchema = z.union([member, anonymous]);
+  const PublicFamily = family({
+    actor: actorSchema,
+    actorId: (actor) => ('anonymous' in actor ? 'anonymous' : actor.userId),
+    tenantOf: {
+      organizationId: (actor) =>
+        'anonymous' in actor ? tenancy.none : actor.organizationId,
+    },
+  });
+  const Jobs = collection('jobs', {
+    schema: z.object({ title: z.string(), notes: z.string() }),
+    tenant: 'organizationId',
+    relations: { labels: many('labels', { through: 'job_labels' }) },
+  });
+  const PublicJobs = collection('public_jobs', {
+    schema: z.object({ title: z.string() }),
+  });
+  class CountJobs extends PublicFamily('jobs.tally', {
+    collection: Jobs,
+    input: z.object({}),
+    output: z.number(),
+    summary: 'Count the jobs.',
+    effect: 'read',
+  }) {
+    async execute(): Promise<number> {
+      return 1;
+    }
+  }
+
+  it('reads what is public, and nothing of a tenant', async () => {
+    const { app, repos } = framework({ family: PublicFamily })
+      .collection(Jobs, {
+        access: {
+          read: () => true,
+          create: () => true,
+          update: () => true,
+          tally: () => true,
+        },
+        methods: { tally: CountJobs },
+      })
+      .collection(PublicJobs, { access: { read: () => true } })
+      .collection(Labels, { access: { read: () => true } })
+      .build({
+        store: new MemoryStore(),
+        events: { async publish(_event: object) {} },
+        methods: () => ({ jobs: { tally: new CountJobs() } }),
+      });
+    const as = (actor: z.output<typeof actorSchema>) =>
+      createLocalClient(app, {
+        context: { actor, logger: new MemoryLogger() },
+      });
+    const org = as({ userId: 'a', organizationId: 'o1' });
+    const visitor = as({ anonymous: true });
+
+    const { id } = await org.jobs.create({ title: 'Nurse', notes: 'Urgent' });
+    expect(await org.jobs.tally({})).toBe(1);
+    await repos.public_jobs.insert({ title: 'Nurse' }, unscoped, { id });
+
+    expect(await visitor.public_jobs.get({ id })).toMatchObject({
+      id,
+      title: 'Nurse',
+    });
+    for (const call of [
+      () => visitor.jobs.find({}),
+      () => visitor.jobs.get({ id }),
+      () => visitor.jobs.create({ title: 'Doctor', notes: '' }),
+      () => visitor.jobs.tally({}),
+      () => visitor.jobs.labels.list({ id }),
+      () => visitor.jobs.labels.set({ id, links: [] }),
+      () => visitor.public_jobs.create({ title: 'Doctor' }),
+      () => visitor.public_jobs.delete({ id }),
+    ]) {
+      expect(await codeOf(call())).toBe('FORBIDDEN');
+    }
+  });
+});
+
+describe('a tenantOf entry that returns no tenant', () => {
+  /** A framework whose family's tenantOf entry returns `tenant` for every actor. */
   function withTenant(tenant: string) {
     const Broken = family({
       actor: z.object({ userId: z.string() }),
       actorId: (actor) => actor.userId,
-      tenantOf: () => tenant,
+      tenantOf: { organizationId: () => tenant },
     });
     const { app, repos } = framework({ family: Broken })
       .collection(Notes, { access: open })
@@ -455,9 +1072,13 @@ describe('a tenantOf that returns no tenant', () => {
   }
 
   it.each([
-    ['an empty string', '', 'tenantOf returned "" for "notes"'],
+    ['an empty string', '', 'tenantOf.organizationId returned "" for "notes"'],
     // A JavaScript caller or a loose actor schema: JSON.parse is untyped.
-    ['null', JSON.parse('null'), 'tenantOf returned null for "notes"'],
+    [
+      'null',
+      JSON.parse('null'),
+      'tenantOf.organizationId returned null for "notes"',
+    ],
   ])(
     'fails closed on %s, and writes nothing',
     async (_name, tenant, message) => {
@@ -588,11 +1209,45 @@ describe('type errors and throws', () => {
   it('a tenanted collection in a family without tenantOf', () => {
     expect(() =>
       framework({ family: AppUseCase }).collection(
-        // @ts-expect-error "notes" is tenanted, but the family has no tenantOf
+        // @ts-expect-error "notes" is tenanted by "organizationId", but the family's tenantOf has no entry for it
         Notes,
         { access: open },
       ),
-    ).toThrow('"notes" is tenanted, but the family has no tenantOf');
+    ).toThrow(
+      '"notes" is tenanted by "organizationId", but the family\'s tenantOf has no entry for it',
+    );
+  });
+
+  it('a collection whose tenant field has no entry in tenantOf', () => {
+    const Shifts = collection('shifts', {
+      schema: z.object({ day: z.string() }),
+      tenant: 'professionalId',
+    });
+    expect(() =>
+      framework({ family: Tenanted })
+        .collection(Notes, { access: open })
+        .collection(
+          // @ts-expect-error "shifts" is tenanted by "professionalId", but the family's tenantOf has no entry for it
+          Shifts,
+          { access: open },
+        ),
+    ).toThrow(
+      '"shifts" is tenanted by "professionalId", but the family\'s tenantOf has no entry for it',
+    );
+  });
+
+  it('an inherited property is not an entry', () => {
+    const Odd = collection('odd', {
+      schema: z.object({ day: z.string() }),
+      tenant: 'valueOf',
+    });
+    expect(() =>
+      framework({ family: Tenanted }).collection(
+        // @ts-expect-error "odd" is tenanted by "valueOf", but the family's tenantOf has no entry for it
+        Odd,
+        { access: open },
+      ),
+    ).toThrow('"odd" is tenanted by "valueOf"');
   });
 
   it('tenancy.scope on a global collection', () => {

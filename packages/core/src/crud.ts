@@ -152,7 +152,8 @@ async function* every(
  * anything is written. These are system steps: they skip access functions,
  * but each carries the tenant of the document it starts from, so a row of
  * another tenant that stores this id is neither counted nor touched. A
- * global document's children are found across tenants.
+ * global document's children are found across tenants. `referrersOf`
+ * refuses a cascade that would pass from a tenant through one.
  */
 async function planDelete(
   store: CollectionStore,
@@ -168,6 +169,17 @@ async function planDelete(
     for (const { collection, ref, relation } of referrers.get(
       node.collection.slug,
     ) ?? []) {
+      // Only a global document has no tenant. A row stored without its own
+      // would drop the clause, and reach every tenant's rows.
+      if (
+        tenantId === undefined &&
+        node.collection.tenant !== undefined &&
+        collection.tenant !== undefined
+      ) {
+        throw new Error(
+          `Lattice: "${node.collection.slug}.${id}" has no ${node.collection.tenant}, so its onDelete cannot stay inside a tenant`,
+        );
+      }
       const where =
         both(
           { [ref.field]: ref.array ? { has: id } : { eq: id } },

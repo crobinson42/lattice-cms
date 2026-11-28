@@ -54,9 +54,11 @@ function recording<A extends typeof loose | typeof lowercased>(
       seen.actorId.push(actor);
       return actor.userId;
     },
-    tenantOf: (actor) => {
-      seen.tenantOf.push(actor);
-      return 'support' in actor ? tenancy.bypass : actor.organizationId;
+    tenantOf: {
+      organizationId: (actor) => {
+        seen.tenantOf.push(actor);
+        return 'support' in actor ? tenancy.bypass : actor.organizationId;
+      },
     },
   });
 }

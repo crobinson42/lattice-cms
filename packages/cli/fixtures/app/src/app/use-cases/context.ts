@@ -5,5 +5,7 @@ import { z } from 'zod';
 export const AppUseCase = family({
   actor: z.object({ userId: z.string(), organizationId: z.string() }),
   actorId: (actor) => actor.userId,
-  tenantOf: (actor) => actor.organizationId,
+  tenantOf: {
+    organizationId: (actor) => actor.organizationId,
+  },
 });

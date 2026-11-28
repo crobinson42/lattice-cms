@@ -139,11 +139,13 @@ describe('a day in the crm, as Ann', () => {
     await page.keyboard.press('Enter');
     // The menu lists the other stages in the pipeline's order: Lead, then
     // Proposal, for a qualified deal.
-    await page.getByRole('menuitem', { name: 'Lead' }).waitFor();
+    const focused = () =>
+      page.evaluate(() => document.activeElement?.textContent);
+    // The menu shows its items before it focuses the first one, so a key
+    // pressed on sight can come too early.
+    await expect.poll(focused).toBe('Lead');
     await page.keyboard.press('ArrowDown');
-    await expect
-      .poll(() => page.evaluate(() => document.activeElement?.textContent))
-      .toBe('Proposal');
+    await expect.poll(focused).toBe('Proposal');
     await page.keyboard.press('Enter');
     await page
       .getByRole('status')

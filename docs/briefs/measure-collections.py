@@ -41,7 +41,9 @@ const actor = z.union([
 export const AppUseCase = family({{
   actor,
   actorId: (a) => a.userId,
-  tenantOf: (a) => ('support' in a ? tenancy.bypass : a.organizationId),
+  tenantOf: {{
+    organizationId: (a) => ('support' in a ? tenancy.bypass : a.organizationId),
+  }},
 }});
 const anyone = () => true;
 

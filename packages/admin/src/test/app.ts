@@ -32,7 +32,9 @@ const actorSchema = z.object({
 const AppUseCase = family({
   actor: actorSchema,
   actorId: (actor) => actor.userId,
-  tenantOf: (actor) => actor.orgId,
+  tenantOf: {
+    orgId: (actor) => actor.orgId,
+  },
 });
 
 type Actor = z.output<typeof actorSchema>;

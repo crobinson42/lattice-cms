@@ -333,17 +333,15 @@ type SlugCheck<C extends AnyCollection, E extends Entries> = C extends {
           readonly '~error': `the join collection "${keyof JoinEntries<C> & (keyof E | C['slug']) & string}" is already a collection`;
         };
 
-// A tenanted collection needs a family with tenantOf. A rejected collection
-// adds a key it lacks, so the error names it.
-type TenantCheck<C extends AnyCollection, Tenanted extends boolean> = [
+// A collection's tenant field needs an entry in the family's tenantOf. A
+// rejected collection adds a key it lacks, so the error names it.
+type TenantCheck<C extends AnyCollection, TenantFields extends string> = [
   TenantField<C>,
-] extends [never]
+] extends [TenantFields]
   ? unknown
-  : [Tenanted] extends [false]
-    ? {
-        readonly '~error': `"${C['slug']}" is tenanted, but the family has no tenantOf`;
-      }
-    : unknown;
+  : {
+      readonly '~error': `"${C['slug']}" is tenanted by "${TenantField<C>}", but the family's tenantOf has no entry for it`;
+    };
 
 // A cascade deletes children on Lattice's own path, so a collection that
 // overrides delete, such as with a soft delete, would lose rows it keeps.
@@ -996,12 +994,12 @@ export class Framework<
   Actor,
   D extends ErrorMap,
   E extends Entries,
-  Tenanted extends boolean = boolean,
+  TenantFields extends string = string,
 > {
   #contract: CheckedContract<E, D> | undefined;
 
   constructor(
-    private readonly family: Family<Actor, Tenanted>,
+    private readonly family: Family<Actor, TenantFields>,
     private readonly errors: AppErrors<ErrorMap>,
     private readonly entries: readonly Entry[],
   ) {}
@@ -1021,7 +1019,7 @@ export class Framework<
       [A in keyof O]: OverrideCheck<O[A], C, A, FamilyContext<Actor>>;
     } = Record<never, never>,
   >(
-    collection: C & SlugCheck<C, E> & TenantCheck<C, Tenanted>,
+    collection: C & SlugCheck<C, E> & TenantCheck<C, TenantFields>,
     options: {
       /**
        * Who may do what (0021): `read` (find and get), `create`, `update`,
@@ -1042,12 +1040,13 @@ export class Framework<
         { collection: C; methods: M; overrides: O; join: false }
       > &
       JoinEntries<C>,
-    Tenanted
+    TenantFields
   > {
     const { slug } = collection;
-    if (collection.tenant !== undefined && this.family.tenantOf === undefined) {
+    const { tenant } = collection;
+    if (tenant !== undefined && !Object.hasOwn(this.family.tenantOf, tenant)) {
       throw new Error(
-        `Lattice: "${slug}" is tenanted, but the family has no tenantOf`,
+        `Lattice: "${slug}" is tenanted by "${tenant}", but the family's tenantOf has no entry for it`,
       );
     }
     if (reservedNames.some((key) => key === slug)) {
@@ -1176,7 +1175,7 @@ export class Framework<
           { collection: C; methods: M; overrides: O; join: false }
         > &
         JoinEntries<C>,
-      Tenanted
+      TenantFields
     >(this.family, this.errors, [
       ...this.entries,
       { collection, access, fields, methods, overrides, join: false },
@@ -1890,7 +1889,9 @@ function clientCalls<Actor>(
         context.logger.info(path.join('.'), {
           collection,
           action,
-          ...(actor.ok ? callerFields(family, actor.value) : {}),
+          ...(actor.ok
+            ? callerFields(family, tenants.get(path[0] ?? ''), actor.value)
+            : {}),
           outcome: 'refused',
           ...(refusal(error) ?? { code: sent.code }),
         });
@@ -1909,10 +1910,10 @@ function clientCalls<Actor>(
  */
 export function framework<
   Actor,
-  Tenanted extends boolean,
+  TenantFields extends string,
   D extends ErrorMap = Record<never, never>,
 >(options: {
-  family: Family<Actor, Tenanted>;
+  family: Family<Actor, TenantFields>;
   /**
    * The app's client errors, such as app-template's `clientErrors` and
    * `toRpcError`. Every procedure declares them next to Lattice's codes. An
@@ -1922,14 +1923,14 @@ export function framework<
     readonly declared: D & DeclaredCheck<D>;
     readonly map: (error: unknown) => unknown;
   };
-}): Framework<Actor, D, Record<never, never>, Tenanted> {
+}): Framework<Actor, D, Record<never, never>, TenantFields> {
   const errors = options.errors ?? { declared: {}, map: (error) => error };
   for (const code of Object.keys(errors.declared)) {
     if (latticeCodes.includes(code)) {
       throw new Error(`Lattice: "${code}" is a Lattice error code`);
     }
   }
-  return new Framework<Actor, D, Record<never, never>, Tenanted>(
+  return new Framework<Actor, D, Record<never, never>, TenantFields>(
     options.family,
     errors,
     [],

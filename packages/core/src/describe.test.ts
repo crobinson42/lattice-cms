@@ -448,7 +448,7 @@ describe('the tenant field', () => {
     const Tenanted = family({
       actor: z.object({ userId: z.string(), orgId: z.string() }),
       actorId: (actor) => actor.userId,
-      tenantOf: (actor) => actor.orgId,
+      tenantOf: { orgId: (actor) => actor.orgId },
     });
     const Notes = collection('notes', {
       schema: z.object({ text: z.string() }),

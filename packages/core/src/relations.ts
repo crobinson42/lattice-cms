@@ -345,7 +345,26 @@ export type Referrer = {
 /** The referrers of each collection, by its slug. */
 export type Referrers = ReadonlyMap<string, readonly Referrer[]>;
 
-/** Who refers to each collection among `collections`. */
+/** A referrer's field in an error. A join's names the relation first, since the app never declared the join. */
+function quoted({ collection, ref, relation }: Referrer): string {
+  const field = `"${collection.slug}.${ref.field}"`;
+  return relation === undefined
+    ? field
+    : `"${relation.collection}.${relation.name}" (${field})`;
+}
+
+/**
+ * Who refers to each collection among `collections`. Two shapes throw,
+ * because onDelete stays inside the parent's tenant (0028, 0047):
+ *
+ * - A cascade or nullify between two tenant fields. The other field may hold
+ *   another kind of id, so it would match nothing and leave orphans.
+ * - A cascade from a tenanted collection to a global one, directly or
+ *   through other global ones, when a tenanted collection refers to that
+ *   global one. A global document has no tenant to pass on, so the last step
+ *   would reach every tenant's rows. A restrict there is refused too:
+ *   another tenant's row would block the delete.
+ */
 export function referrersOf(collections: readonly AnyCollection[]): Referrers {
   const relations = new Map(
     collections.flatMap((parent) =>
@@ -357,13 +376,49 @@ export function referrersOf(collections: readonly AnyCollection[]): Referrers {
       ),
     ),
   );
+  const tenants = new Map(
+    collections.map(({ slug, tenant }) => [slug, tenant]),
+  );
   const referrers = new Map<string, Referrer[]>();
   for (const collection of collections) {
     const relation = relations.get(collection.slug);
     for (const ref of collection.refs) {
+      const referrer: Referrer = { collection, ref, relation };
+      const parent = tenants.get(ref.slug);
+      if (
+        ref.onDelete !== 'restrict' &&
+        parent !== undefined &&
+        collection.tenant !== undefined &&
+        parent !== collection.tenant
+      ) {
+        throw new Error(
+          `Lattice: ${quoted(referrer)} cannot ${ref.onDelete}: "${collection.slug}" is tenanted by "${collection.tenant}" and "${ref.slug}" by "${parent}", and onDelete stays inside one tenant. If both hold the same tenant id, use one field name. Otherwise use restrict, and handle "${ref.slug}.deleted" in an event handler`,
+        );
+      }
       const list = referrers.get(ref.slug) ?? [];
-      list.push({ collection, ref, relation });
+      list.push(referrer);
       referrers.set(ref.slug, list);
+    }
+  }
+  for (const { slug: root, tenant } of collections) {
+    if (tenant === undefined) continue;
+    // The root, then each global collection its delete cascades to, with the
+    // refs that lead there. A Map also visits what is added while it is
+    // iterated, once each.
+    const reached = new Map<string, readonly string[]>([[root, []]]);
+    for (const [slug, path] of reached) {
+      for (const referrer of referrers.get(slug) ?? []) {
+        const { collection, ref } = referrer;
+        if (collection.tenant === undefined) {
+          if (ref.onDelete === 'cascade' && !reached.has(collection.slug)) {
+            reached.set(collection.slug, [...path, quoted(referrer)]);
+          }
+        } else if (slug !== root) {
+          throw new Error(
+            `Lattice: ${quoted(referrer)} refers to "${slug}", which is global, and deleting from "${root}" cascades to it by ${path.join(', then ')}. The delete would reach every tenant's "${collection.slug}". Give each global collection on that path a tenant, or do not cascade along it`,
+          );
+        }
+      }
     }
   }
   return referrers;

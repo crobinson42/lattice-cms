@@ -3,7 +3,12 @@ import { Adapter, Port, validate } from 'hexok';
 import type { z } from 'zod';
 import type { Action, AnyCollection } from './collection.js';
 import { LatticeError } from './errors.js';
-import type { CallContext, Family, FamilyContext } from './family.js';
+import {
+  type CallContext,
+  type Family,
+  type FamilyContext,
+  tenantFor,
+} from './family.js';
 import type { Doc } from './repo.js';
 import { Scope, type Tenant, tenancy, tenantClause } from './tenancy.js';
 import {
@@ -207,8 +212,11 @@ type Caller = {
     action: string,
     data: unknown,
   ): Promise<boolean | AnyWhere>;
-  /** The actor's tenant. Asked after the guards, so the actor is valid. */
-  tenant(): Tenant | undefined;
+  /**
+   * The actor's tenant for a tenant field. Asked after the guards, so the
+   * actor is valid.
+   */
+  tenant(field: string): Tenant | undefined;
   /** Logs a bypassed scope of a tenanted collection. */
   bypassed(collection: string, action: string): void;
   /** Which of a collection's maskable `fields` the actor may read. */
@@ -232,8 +240,8 @@ export class CallAccess {
     string,
     Map<string, Promise<boolean | AnyWhere>>
   >();
-  /** The tenant, once asked. */
-  #tenant: { readonly value: Tenant | undefined } | undefined;
+  /** The tenants already asked for, by tenant field. */
+  readonly #tenants = new Map<string, Tenant>();
   /** The bypassed scopes already logged, as `slug action`. */
   readonly #logged = new Set<string>();
   /** The maskable fields withheld from the caller, by collection slug. */
@@ -273,7 +281,8 @@ export class CallAccess {
    * The scope of `action` on `collection`: the tenant clause ANDed with the
    * access `Where`. Throws FORBIDDEN when access says no; an unknown action
    * has no function, so it is refused too. A bypass reads across tenants,
-   * and a generated write under it is FORBIDDEN.
+   * and a generated write under it is FORBIDDEN. An actor with no tenant
+   * for the collection's field is FORBIDDEN before access is asked.
    */
   async scope<C extends AnyCollection>(
     collection: C,
@@ -282,6 +291,7 @@ export class CallAccess {
   ): Promise<Scope<C['slug']>> {
     const { slug } = collection;
     const tenant = this.#tenantOf(collection);
+    if (tenant === tenancy.none) throw LatticeError.FORBIDDEN();
     // A relation's set writes too: `<relation>.set`. Method names have no dot.
     if (
       tenant === tenancy.bypass &&
@@ -351,22 +361,24 @@ export class CallAccess {
 
   /** The caller's tenant on `collection`, or undefined when it is global. */
   #tenantOf(collection: AnyCollection): Tenant | undefined {
-    if (collection.tenant === undefined) return undefined;
-    this.#tenant ??= { value: this.caller.tenant() };
-    const { value } = this.#tenant;
+    const field = collection.tenant;
+    if (field === undefined) return undefined;
+    const kept = this.#tenants.get(field);
+    if (kept !== undefined) return kept;
+    const value = this.caller.tenant(field);
     // Fail closed: a null tenant would match rows with no tenant (Mongo's
     // null rule), and an empty one would stamp rows no tenant owns. An app
     // bug, not a client refusal, so a plain Error.
     if (
       value !== tenancy.bypass &&
+      value !== tenancy.none &&
       (typeof value !== 'string' || value === '')
     ) {
       throw new Error(
-        value === undefined
-          ? `Lattice: "${collection.slug}" is tenanted, but the family has no tenantOf`
-          : `Lattice: tenantOf returned ${JSON.stringify(value) ?? String(value)} for "${collection.slug}"; it must return a non-empty string or tenancy.bypass`,
+        `Lattice: tenantOf.${field} returned ${JSON.stringify(value) ?? String(value)} for "${collection.slug}"; it must return a non-empty string, tenancy.bypass or tenancy.none`,
       );
     }
+    this.#tenants.set(field, value);
     return value;
   }
 
@@ -435,7 +447,7 @@ export function familyContext<Actor>(
         action,
         ...(action === 'create' ? { data } : {}),
       }),
-    tenant: () => family.tenantOf?.(actor),
+    tenant: (field) => tenantFor(family, field, actor),
     bypassed: (collection, action) =>
       logger.info('tenancy.bypass', {
         actorId: family.actorId(actor),

@@ -12,7 +12,9 @@ import {
 const Tenanted = family({
   actor: z.object({ userId: z.string(), organizationId: z.string() }),
   actorId: (actor) => actor.userId,
-  tenantOf: (actor) => actor.organizationId,
+  tenantOf: {
+    organizationId: (actor) => actor.organizationId,
+  },
 });
 
 const Slots = collection('slots', {
