@@ -17,6 +17,8 @@ Everything after `@latticecms/core` is a peer dependency: `hexok` 2, the `@ts-pf
 - a schema the app writes is the Zod Lattice parses with;
 - the OpenTelemetry SDK the app registers is the one Lattice's spans reach.
 
+`@latticecms/core` runs on Node only: it imports `node:module`, `node:util` and `node:async_hooks` at load. A browser bundle imports it type-only, with `import type`. To share a schema or a rule with a client, put it in a module that does not import Lattice, and import that module from both sides. A value import that reaches core may build, but the built bundle can fail at load.
+
 `@ts-pf/docs` and `@ts-pf/mcp` carry the per-procedure descriptions; Lattice imports only `docs()` and the dependency-free `@ts-pf/mcp/meta`. Serve the result with `@ts-pf/server-http`, and call it with `@ts-pf/client`. A store adapter, such as [`@latticecms/store-mongo`](../store-mongo), is its own package.
 
 ## Quick start
@@ -121,7 +123,7 @@ Lattice adds `id`, `createdAt` and `updatedAt` to every document, and the tenant
 
 ### The family
 
-The app has one use case family. Generated and hand-written use cases extend it, and share its guards, logging and spans. `tenantOf` gives each call its organization, or a read-only bypass for support staff.
+The app has one use case family. Generated and hand-written use cases extend it, and share its guards, logging and spans. `tenantOf` has an entry for each tenant field. Here it gives each call its organization, or a read-only bypass for support staff.
 
 ```ts
 // examples/crm/src/app/use-cases/context.ts
@@ -160,8 +162,10 @@ export type Actor = z.output<typeof actorSchema>;
 export const AppUseCase = family({
   actor: actorSchema,
   actorId: (actor) => actor.userId,
-  tenantOf: (actor) =>
-    'support' in actor ? tenancy.bypass : actor.organizationId,
+  tenantOf: {
+    organizationId: (actor) =>
+      'support' in actor ? tenancy.bypass : actor.organizationId,
+  },
 });
 
 export type AppCtx = UseCase.Ctx<typeof AppUseCase>;
@@ -172,10 +176,10 @@ export type AppCtx = UseCase.Ctx<typeof AppUseCase>;
 A caller passes `{ actor, logger }` (`CallContext<Actor>`): the actor, and a `@hexok/logger` `Logger` for the call. Lattice adds `access`, the call's access, so a use case receives `{ actor, logger, access }` (`FamilyContext<Actor>`).
 
 - Before `execute`, the actor must parse against `actor`, the input against the use case's `input` static, and access must allow the use case's action. A bad actor is `UNAUTHORIZED`, bad input is `VALIDATION`, and a refusal is `FORBIDDEN`.
-- The actor is parsed once per call, and everything after sees the parsed value: access functions, `tenantOf`, `actorId`, log lines, `execute`'s `ctx.actor` and events. Keys the schema strips never reach them, and a transform's output does. Make an actor union of `z.strictObject`s when a key changes meaning, such as a `support` flag, so an actor that mixes the shapes is refused rather than read as one of them.
+- The actor is parsed once per call, and everything after sees the parsed value: access functions, `tenantOf`'s entries, `actorId`, log lines, `execute`'s `ctx.actor` and events. Keys the schema strips never reach them, and a transform's output does. Make an actor union of `z.strictObject`s when a key changes meaning, such as a `support` flag, so an actor that mixes the shapes is refused rather than read as one of them.
 - `actorId` names the id that log lines and collection events carry. The family exposes `actor`, `actorId` and `tenantOf`, so hand-written code calls `AppUseCase.actorId(ctx.actor)`.
-- `tenantOf` names the actor's tenant id, or `tenancy.bypass`. A framework with a tenanted collection requires it; see [Tenancy](#tenancy).
-- Every call writes one line through a child of `ctx.logger` with `collection`, `action`, `actorId`, `tenantId` (or `tenancy: 'bypass'`), `outcome` and `durationMs`.
+- `tenantOf` is a map keyed by tenant field. Each entry returns the actor's tenant id, `tenancy.bypass` or `tenancy.none`. Each tenanted collection's field needs an entry; see [Tenancy](#tenancy).
+- Every call writes one line through a child of `ctx.logger` with `collection`, `action`, `actorId`, `tenantId` (or `tenancy: 'bypass'` or `'none'`), `outcome` and `durationMs`. The tenant is the one for the call's own collection. No other entry of `tenantOf` runs for the line, and a call on a global collection has no tenant in it.
 - A hand-written use case extends the family with a `collection` static, and `input` and `output` schemas for a method. Its token is `<slug>.<name>`.
 - A method also says what it does, in `summary`, and how it affects data, in `effect`: `read`, `write` or `destructive`. They become its procedure's `docs` and `mcp` meta, so MCP tools, OpenAPI and the admin describe it from one place. An override declares neither: it keeps the meta of the operation it replaces.
 
@@ -193,7 +197,7 @@ export class CloseDeal extends AppUseCase('deals.close', {
 }) {
 ```
 
-`FamilyContext<Actor>` is the context type a use case receives, and `CallContext<Actor>` the one a caller passes. `Family<Actor, Tenanted>` is the family's type; `Tenanted` is true when it has `tenantOf`.
+`FamilyContext<Actor>` is the context type a use case receives, and `CallContext<Actor>` the one a caller passes. `Family<Actor, TenantFields>` is the family's type; `TenantFields` is the keys of `tenantOf`.
 
 ### The framework
 
@@ -386,7 +390,7 @@ export type CrmApp = ReturnType<typeof createApp>;
 - `app` adds a fresh `access` to each call's context. A direct caller gets one from `context()`. Access answers are kept on the context, so make one per call or per job.
 - `events` must take every collection's events. One that cannot is a compile error that names each refused token.
 - Await `ensure()` after the store has started, after migrations and before serving, as the CRM's [`server.ts`](#build) does. `ensure()` never drops or changes an index. To change one, a migration drops the old one, then `ensure()` creates the declared one. An existing index that differs from the declared one makes `ensure()` throw, naming the collection and the fields; the store's README says how it matches them. A migration that needs an index to run fast creates that index itself.
-- `Framework<Actor, D, E, Tenanted>` is the definition's type.
+- `Framework<Actor, D, E, TenantFields>` is the definition's type.
 
 #### An override that adds a rule
 
@@ -515,7 +519,9 @@ A collection with `tenant: 'organizationId'` keeps each tenant's rows apart. Lat
 const AppUseCase = family({
   actor: z.object({ userId: z.string(), organizationId: z.string(), support: z.boolean().optional() }),
   actorId: (actor) => actor.userId,
-  tenantOf: (actor) => (actor.support === true ? tenancy.bypass : actor.organizationId),
+  tenantOf: {
+    organizationId: (actor) => (actor.support === true ? tenancy.bypass : actor.organizationId),
+  },
 });
 
 const Notes = collection('notes', {
@@ -524,16 +530,28 @@ const Notes = collection('notes', {
 });
 ```
 
-- `family({ tenantOf })` gives each call's tenant. A tenanted collection in a framework whose family has no `tenantOf` is a compile error and a throw.
+- `family({ tenantOf })` is a map from a tenant field to the function that gives the actor's tenant for it. A collection whose tenant field has no entry is a compile error and a throw.
+- An entry returns a non-empty tenant id, `tenancy.bypass` or `tenancy.none`. Anything else fails the call. An entry's answer for access is kept for the call; log lines ask again, so keep entries pure.
 - The tenant field is in `Doc` and `Where`, never in create or update input. Create stamps it after `beforeChange`, update never writes it, and a client cannot set or change it.
 - In the output's JSON Schema, and so in OpenAPI and MCP, the tenant field carries `x-lattice-tenant: true`, so a client such as the admin shows it read-only.
 - Every scope is the tenant clause ANDed with the access `Where`. Another tenant's row is `NOT_FOUND` on get, update and delete, and `find` never returns it, page after page.
 - A schema field with the tenant's name, or a reserved name, is a compile error and a throw.
 
-`tenancy.bypass` is what `tenantOf` returns for a platform actor, such as support staff. The actor schema validates the flag, and the edge sets it per request.
+An app with two kinds of tenant, such as a marketplace, has an entry for each. An actor may have both, either or neither:
 
-- A bypassed call reads across tenants. It can filter `find` by the tenant field.
-- It is read-only on tenanted collections: generated create, update and delete are `FORBIDDEN`, and so is a repo write through its scope.
+```ts
+tenantOf: {
+  organizationId: (actor) => actor.organizationId ?? tenancy.none,
+  professionalId: (actor) => actor.professionalId ?? tenancy.none,
+},
+```
+
+`tenancy.none` is for an actor with no tenant of that kind, such as an anonymous one. Every valid call on that field's collections is `FORBIDDEN`, methods and relations included, and no access function runs. Invalid input can still be `VALIDATION`. A populated ref into one is `{ id }`. Other collections are unaffected. See [Anonymous reads](#anonymous-reads).
+
+`tenancy.bypass` is for a platform actor, such as support staff. The actor schema validates the flag, and the edge sets it per request. A bypass covers the collections of its own field, not those of another.
+
+- A bypassed call reads across the field's tenants. It can filter `find` by the tenant field.
+- It is read-only on those collections: generated create, update and delete are `FORBIDDEN`, and so is a repo write through its scope.
 - Its log line carries `tenancy: 'bypass'`, and each bypassed scope writes one `tenancy.bypass` line with the actor, collection and action.
 
 Server code says which tenant it works in. An event handler uses `tenancy.scope(C, tenantId)`: the tenant clause and no access. An insert through it is stamped with that tenant. `tenancy.scope` takes only a tenanted collection, and throws on a `tenantId` that is not a non-empty string.
@@ -577,6 +595,10 @@ const Projects = collection('projects', {
 | `nullify` | The ref is cleared: an optional field is removed, a nullable one set to null, and the id pulled from a list. A required ref cannot nullify |
 
 - These are system steps: they skip access functions, because the caller was allowed to delete the parent. They stay inside the parent's tenant, so another tenant's row that stores this id is neither counted nor touched. A global parent's children are found across tenants.
+- A `cascade` or `nullify` between two tenant fields throws at `build()`, for a `many()` target too: it would have to leave the parent's tenant. Do that work in a handler of `<parent>.deleted`. The handler finds the rows with `unscoped`, and writes each one under `tenancy.scope` with that row's own tenant. Writes do not check refs, so any tenant may have stored the id: the handler decides which rows to change. Repo writes publish no events, and `Repo.remove` does not run `onDelete`, so the handler also does any work those rows need below them. If both fields hold the same tenant id, use one field name instead: a matching `restrict` would block the delete, and `<parent>.deleted` would never be published.
+- A cascade from a tenanted collection to a global one, directly or through other global ones, throws at `build()` if any tenanted collection refers to that global one, whatever that ref's `onDelete`. A global document has no tenant to pass on, so the last step would reach every tenant's rows. Give each global collection on the path a tenant, or do not cascade along it. The check reads the declared refs, not access or overrides, so it also refuses an app where nobody may delete the tenanted document.
+- `restrict` between two tenant fields counts only rows whose tenant id equals the parent's. When the fields hold different kinds of id, such as an organization's and a professional's, that is none if the two kinds never share a value: the delete succeeds, and the refs dangle. If an organization and a professional can both be `7`, the professional's row blocks the delete, and the `REFERENCED` shows that it exists. Use ids that cannot overlap, such as UUIDs.
+- A cascade from a global document fails when it reaches a tenanted document whose tenant is missing or not a string, if a tenanted collection refers to that document's collection. Otherwise the next steps would reach every tenant's rows.
 - Everything runs in one `store.transaction()`, with the parent deleted last. Restrict is checked before anything is written. Each cascaded document emits its `deleted` event and each nullified one its `updated` event, after the commit, never inside it. A failure rolls the whole delete back, and nothing is published.
 - A collection that overrides `delete` cannot have a cascading ref: the cascade would hard-delete rows its override keeps, such as soft-deleted deals. It is a compile error and a throw at `.collection()`; use `restrict` or `nullify`.
 - `onDelete` runs in the generated delete only. An override of `delete`, such as a soft delete, keeps the row, so its children stay valid; an override that removes rows handles their refs itself. `Repo.remove` is trusted and does not run it.
@@ -730,6 +752,7 @@ export class DomainEvents extends EventCatalog('domain-events', {
 ```
 
 - Generated writes publish through `build({ events })` after the store write succeeds. A publish failure reaches the caller, and the write stays. Reads publish nothing. An override that calls `generated` publishes what the generated operation does. Other overrides and methods publish their own events.
+- A write through `repos` publishes nothing. A use case that writes through `repos` publishes the collection's events itself, such as `Posts.events.created`, after `transaction` resolves.
 - Collection events stay inside the product. Another product or a customer gets a mapping of its own: an integration event or a webhook. See [A worker](#a-worker-webhooks-and-integration-events).
 
 ### Tracing
@@ -874,6 +897,44 @@ export function actorContext(deps: HttpDeps) {
 | A support user | Reads every organization, changes nothing |
 
 The reason is logged, never sent. A switched or revoked membership takes effect on the next request, because the check runs on each one.
+
+### Anonymous reads
+
+A public page, such as a job board, has callers with no account. Give them an actor of their own, and keep what they read in a global collection:
+
+```ts
+const member = z.strictObject({ userId: z.string(), organizationId: z.string() });
+const anonymous = z.strictObject({ anonymous: z.literal(true) });
+
+const AppUseCase = family({
+  actor: z.union([member, anonymous]),
+  actorId: (actor) => ('anonymous' in actor ? 'anonymous' : actor.userId),
+  tenantOf: {
+    organizationId: (actor) => ('anonymous' in actor ? tenancy.none : actor.organizationId),
+  },
+});
+
+const Jobs = collection('jobs', {
+  schema: z.object({ title: z.string(), notes: z.string() }),
+  tenant: 'organizationId',
+});
+
+/** What anyone may read of a job. A row has its job's id. */
+const PublicJobs = collection('public_jobs', {
+  schema: z.object({ title: z.string() }),
+});
+
+const lattice = framework({ family: AppUseCase })
+  .collection(Jobs, { access: { read: () => true, create: () => true } })
+  .collection(PublicJobs, { access: { read: () => true } });
+```
+
+- The edge passes `{ anonymous: true }` only when the request has no credential. A bad or expired one is still 401.
+- Every call an anonymous actor makes on `jobs` is `FORBIDDEN`, even though its `read` is `() => true`.
+- **Check the access of every global collection.** It has no tenant to refuse an anonymous actor, so `read: () => true` opens it to everyone. This includes its methods.
+- `public_jobs` has no `create`, `update` or `delete` access, so only server code writes it. An event handler on the job's events copies the public fields, with `unscoped`. `repos.public_jobs.insert(data, unscoped, { id })` gives the row its job's id.
+- Do not return `tenancy.bypass` for an anonymous actor. Only each collection's access would stand between it and every tenant's rows.
+- Limit the request rate in front of the app.
 
 ### Login on its own router
 
@@ -1450,7 +1511,7 @@ The tests prove each of these.
 - Each call writes one log line. Each refusal is logged once, whether the call came over RPC, in process, or through `useCases`.
 - No use case runs when access says `false`, and no row outside an access `Where` is read, changed or returned.
 - Each access function runs once per call.
-- No call reaches another tenant's rows, and every bypassed call is logged.
+- No call reaches another tenant's rows through its scope, and every bypassed call is logged. `onDelete`'s system steps cross tenants only where [Refs and `onDelete`](#refs-and-ondelete) says so.
 - Events publish only after a successful write.
 - A populated document passes its collection's `read` access and tenant, or comes back as `{ id }`.
 - A field a caller may not read never reaches it through a procedure's output, a filter, a count, a sort or a cursor, and the caller's update cannot change or clear it.

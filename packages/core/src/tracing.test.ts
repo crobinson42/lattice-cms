@@ -18,6 +18,7 @@ import {
   framework,
   MemoryStore,
   ref,
+  tenancy,
   type UpdateInput,
   unscoped,
 } from './index.js';
@@ -274,6 +275,59 @@ describe('spans', () => {
         children: [{ name: 'companies.update', children: [] }],
       },
     ]);
+  });
+
+  it('carry the tenant of the call’s collection, or the bypass', async () => {
+    const Notes = collection('notes', {
+      schema: z.object({ title: z.string() }),
+      tenant: 'organizationId',
+    });
+    const Shifts = collection('shifts', {
+      schema: z.object({ title: z.string() }),
+      tenant: 'professionalId',
+    });
+    const Tags = collection('tags', {
+      schema: z.object({ title: z.string() }),
+    });
+    const { app } = framework({
+      family: family({
+        actor: z.object({ userId: z.string(), support: z.boolean() }),
+        actorId: (actor) => actor.userId,
+        tenantOf: {
+          organizationId: (actor) => (actor.support ? tenancy.bypass : 'o1'),
+          professionalId: () => 'p1',
+        },
+      }),
+    })
+      .collection(Notes, { access: { read: () => true } })
+      .collection(Shifts, { access: { read: () => true } })
+      .collection(Tags, { access: { read: () => true } })
+      .build({
+        store: new MemoryStore(),
+        events: { async publish(_event: object) {} },
+      });
+    const as = (support: boolean) =>
+      createLocalClient(app, {
+        context: { actor: { userId: 'u1', support }, logger: new NoopLogger() },
+      });
+
+    await as(false).notes.find({});
+    expect(span('notes.find').attributes).toMatchObject({
+      'lattice.tenant_id': 'o1',
+    });
+    await as(false).shifts.find({});
+    expect(span('shifts.find').attributes).toMatchObject({
+      'lattice.tenant_id': 'p1',
+    });
+    await as(true).tags.find({});
+    const global = span('tags.find').attributes;
+    expect(global).not.toHaveProperty('lattice.tenant_id');
+    expect(global).not.toHaveProperty('lattice.tenancy');
+    exporter.reset();
+    await as(true).notes.find({});
+    const { attributes } = span('notes.find');
+    expect(attributes).toMatchObject({ 'lattice.tenancy': 'bypass' });
+    expect(attributes).not.toHaveProperty('lattice.tenant_id');
   });
 
   it('record a refusal with its outcome and code, never as an error', async () => {

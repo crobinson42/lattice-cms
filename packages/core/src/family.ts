@@ -45,32 +45,49 @@ export type FamilyContext<Actor> = CallContext<Actor> & {
 /**
  * A Lattice family: a hexok `UseCase.context` factory, its actor schema, the
  * id of an actor as log lines and the generated events carry it, and the
- * actor's tenant. `Tenanted` is true when the family has `tenantOf`, so a
- * tenanted collection in a family without it is a compile error.
+ * actor's tenant by tenant field. `TenantFields` is `tenantOf`'s keys, so a
+ * collection whose tenant field has no entry is a compile error.
  */
 export type Family<
   Actor,
-  Tenanted extends boolean = boolean,
+  TenantFields extends string = string,
 > = UseCase.ContextFactory<FamilyContext<Actor>, FamilySpec> & {
   readonly actor: StandardSchemaV1<unknown, Actor>;
   readonly actorId: (actor: Actor) => string;
-  readonly tenantOf: ((actor: Actor) => Tenant) | undefined;
+  readonly tenantOf: Readonly<Record<string, (actor: Actor) => Tenant>>;
   /** Type-only. */
-  readonly '~tenanted'?: Tenanted;
+  readonly '~tenantFields'?: readonly [TenantFields];
 };
+
+/** The actor's tenant for `field`, or undefined when it has no entry. */
+export function tenantFor<Actor>(
+  family: Pick<Family<Actor>, 'tenantOf'>,
+  field: string,
+  actor: Actor,
+): Tenant | undefined {
+  // Own keys only, as for access.
+  return Object.hasOwn(family.tenantOf, field)
+    ? family.tenantOf[field]?.(actor)
+    : undefined;
+}
 
 /**
  * The fields that say who made a call, for its log lines: the actor's id,
- * and its tenant id or `tenancy: 'bypass'`.
+ * and its tenant for the call's collection, whose tenant field is `field`:
+ * the id, or `tenancy: 'bypass'` or `'none'`. No other entry of `tenantOf`
+ * runs, and a call on a global collection has no tenant.
  */
 export function callerFields<Actor>(
   family: Pick<Family<Actor>, 'actorId' | 'tenantOf'>,
+  field: string | undefined,
   actor: Actor,
 ): Readonly<Record<string, string>> {
   const actorId = family.actorId(actor);
-  const tenant = family.tenantOf?.(actor);
+  const tenant =
+    field === undefined ? undefined : tenantFor(family, field, actor);
   if (tenant === undefined) return { actorId };
   if (tenant === tenancy.bypass) return { actorId, tenancy: 'bypass' };
+  if (tenant === tenancy.none) return { actorId, tenancy: 'none' };
   return { actorId, tenantId: tenant };
 }
 
@@ -152,24 +169,28 @@ function logThrown(
  */
 export function family<
   A extends StandardSchemaV1,
-  T extends Tenant = never,
+  TenantFields extends string = never,
 >(options: {
   actor: A;
   /** The id the call's log lines and the generated events carry as `actorId`. */
   actorId: (actor: StandardSchemaV1.InferOutput<A>) => string;
   /**
-   * The actor's tenant id, or `tenancy.bypass` for a platform actor that
-   * reads across tenants. Required by a framework with a tenanted
-   * collection.
+   * The actor's tenant, by tenant field. Each entry returns a tenant id,
+   * `tenancy.bypass` for a platform actor that reads across that field's
+   * tenants, or `tenancy.none` for an actor without one, which is refused
+   * on that field's collections. Each tenanted collection's field needs an
+   * entry.
    */
-  tenantOf?: (actor: StandardSchemaV1.InferOutput<A>) => T;
-}): Family<
-  StandardSchemaV1.InferOutput<A>,
-  [T] extends [never] ? false : true
-> {
-  const caller = (actor: StandardSchemaV1.InferOutput<A>) =>
+  tenantOf?: Readonly<
+    Record<TenantFields, (actor: StandardSchemaV1.InferOutput<A>) => Tenant>
+  >;
+}): Family<StandardSchemaV1.InferOutput<A>, TenantFields> {
+  const tenantOf: Family<StandardSchemaV1.InferOutput<A>>['tenantOf'] =
+    options.tenantOf ?? {};
+  const caller = (spec: FamilySpec, actor: StandardSchemaV1.InferOutput<A>) =>
     callerFields(
-      { actorId: options.actorId, tenantOf: options.tenantOf },
+      { actorId: options.actorId, tenantOf },
+      spec.collection.tenant,
       actor,
     );
   const factory = UseCase.context<
@@ -194,7 +215,12 @@ export function family<
       if (spec.input === undefined) return;
       const result = z.safeParse(spec.input, input);
       if (!result.success) {
-        const log = callLogger(ctx.logger, spec, token, caller(ctx.actor));
+        const log = callLogger(
+          ctx.logger,
+          spec,
+          token,
+          caller(spec, ctx.actor),
+        );
         throw logThrown(log, token, invalid(result.error.issues));
       }
     })
@@ -216,7 +242,12 @@ export function family<
             : undefined;
         await ctx.access.scope(spec.collection, action, data);
       } catch (error) {
-        const log = callLogger(ctx.logger, spec, token, caller(ctx.actor));
+        const log = callLogger(
+          ctx.logger,
+          spec,
+          token,
+          caller(spec, ctx.actor),
+        );
         throw logThrown(log, token, error);
       }
     })
@@ -233,13 +264,18 @@ export function family<
           input,
         );
       } catch (error) {
-        const log = callLogger(ctx.logger, spec, token, caller(ctx.actor));
+        const log = callLogger(
+          ctx.logger,
+          spec,
+          token,
+          caller(spec, ctx.actor),
+        );
         throw logThrown(log, token, error);
       }
     })
     .hooks({
       preExecute: ({ ctx, spec, token }) => {
-        const fields = caller(ctx.actor);
+        const fields = caller(spec, ctx.actor);
         return {
           log: callLogger(ctx.logger, spec, token, fields),
           started: performance.now(),
@@ -283,7 +319,7 @@ export function family<
   return Object.assign(factory, {
     actor: options.actor,
     actorId: options.actorId,
-    tenantOf: options.tenantOf,
+    tenantOf,
   });
 }
 

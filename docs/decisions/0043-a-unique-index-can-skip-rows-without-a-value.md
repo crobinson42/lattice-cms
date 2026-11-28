@@ -2,7 +2,7 @@
 status: proposed
 strength: default
 date: 2026-11-27
-revisit: A store cannot express a filter on presence, an app needs an index filtered on a value rather than on presence, or one needs a partial index that is not unique.
+revisit: A store cannot express a filter on presence, an app needs an index filtered on a value rather than on presence, or one needs a partial index that is not unique and a store whose planner uses it for a plain equality on the field.
 ---
 
 # 0043. A unique index can skip rows without a value

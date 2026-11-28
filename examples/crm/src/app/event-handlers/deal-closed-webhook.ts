@@ -30,7 +30,7 @@ export function dealClosedWebhook(
 
 /**
  * Sends `deal.closed` to the organization's webhook endpoints. System code:
- * it reads the deal inside the event's own organization (0024), never with
+ * it reads the deal inside the event's own organization (0047), never with
  * an actor's access, and a deal it cannot see there is not sent.
  */
 export class SendDealClosedWebhook extends EventHandler(

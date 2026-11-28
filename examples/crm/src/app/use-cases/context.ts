@@ -33,8 +33,10 @@ export type Actor = z.output<typeof actorSchema>;
 export const AppUseCase = family({
   actor: actorSchema,
   actorId: (actor) => actor.userId,
-  tenantOf: (actor) =>
-    'support' in actor ? tenancy.bypass : actor.organizationId,
+  tenantOf: {
+    organizationId: (actor) =>
+      'support' in actor ? tenancy.bypass : actor.organizationId,
+  },
 });
 
 export type AppCtx = UseCase.Ctx<typeof AppUseCase>;

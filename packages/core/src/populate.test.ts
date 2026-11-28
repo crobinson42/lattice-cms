@@ -40,8 +40,10 @@ const AppUseCase = family({
     support: z.boolean().optional(),
   }),
   actorId: (actor) => actor.userId,
-  tenantOf: (actor) =>
-    actor.support === true ? tenancy.bypass : actor.organizationId,
+  tenantOf: {
+    organizationId: (actor) =>
+      actor.support === true ? tenancy.bypass : actor.organizationId,
+  },
 });
 
 const tenant = 'organizationId';

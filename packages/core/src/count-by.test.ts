@@ -27,8 +27,10 @@ type Actor = z.output<typeof actorSchema>;
 const Tenanted = family({
   actor: actorSchema,
   actorId: (actor) => actor.userId,
-  tenantOf: (actor) =>
-    actor.support === true ? tenancy.bypass : actor.organizationId,
+  tenantOf: {
+    organizationId: (actor) =>
+      actor.support === true ? tenancy.bypass : actor.organizationId,
+  },
 });
 
 const Tickets = collection('tickets', {
