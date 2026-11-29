@@ -114,6 +114,7 @@ Recorded, not scheduled:
 
 ## Discoveries
 
+- A hexok `EventHandler` can declare an optional second parameter on `handle`, as `@hexok/integration-events` does for its `meta`. A required one is a type error. So an app's subscriber can pass the outbox id, and hexok needs no change. Step 7's docs said that the id could not reach a handler.
 - A presigned URL works until it expires, even after `confirm`. So the upload recipe copies the object to a key the client cannot write to, and checks the copy. An ETag is no guard: S3's can be an MD5 hash, and two files can be made with the same one.
 - A DOCX's first zip entry did not show its type. Of one file each made with `textutil`, the ODT began with a stored `mimetype` entry, and the DOCX with a compressed `[Content_Types].xml`, which by the format an XLSX also has. The plan's rule for step 8, the first header's filename, is wrong for DOCX.
 - A ts-pf 1.1.1 handler without `MultipartCodec` reads a whole multipart body before it refuses it as invalid JSON. `mimeType` normalizes the content type, so a plugin that compares the header itself can be bypassed. The upload recipe gives uploads their own handler, and refuses every caller with no session there.
