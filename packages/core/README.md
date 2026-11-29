@@ -875,7 +875,7 @@ A maskable field says in its JSON Schema that it may be withheld, and that a que
 
 ## Recipes
 
-Each recipe quotes [`examples/crm`](../../examples/crm), and names the file, or links to the root README's Getting started. A test in the crm checks that every quote here matches its file, and the walkthrough runs Getting started as written.
+Most recipes quote [`examples/crm`](../../examples/crm), and name the file, or link to the root README's Getting started. A test in the crm checks that each quote that names its file matches it, and the walkthrough runs Getting started as written.
 
 ### The smallest edge
 
@@ -1067,6 +1067,16 @@ export const authContract = router({
 - Password hashes and failed attempts live in store collections Lattice never registers, `credentials` and `login_attempts`, so no procedure, MCP tool or OpenAPI document can reach them.
 - The crm's [README](../../examples/crm/README.md#passwords-and-their-limits) gives the hashing and lockout rules.
 
+### Mounting beside other routers
+
+`build().app` is a ts-pf router whose context is `CallContext<Actor>`. It nests in a router whose context has at least that. A router with no context can sit beside it there, but one handler then serves both, and builds an actor for every call to either.
+
+A router with no context cannot hold the app. With the implementer's `router()`, that is a compile error. Do not cast it away: the app's calls would have no actor. A plain object of routers has no such check. Give each its own `FetchHandler` and prefix, and check `matched` after each, as the crm does for `/rpc` and `/auth` in [`handler.ts`](../../examples/crm/src/servers/http/handler.ts). If you do give a handler a plain object, set its context type: `FetchHandler<CallContext<Actor>>`.
+
+- **Use prefixes where none starts with another**, such as `/rpc` and `/auth`. Once its prefix matches, a handler answers every request under it, with a 404 for a procedure it does not have and a 405 for a method it does not take. It never passes one on.
+- **If one prefix is inside another, try the longer one first.** With `/rpc` first, `/rpc/public/ping` is a 404 from the app. With `/rpc/public` first, it reaches the public router. A procedure of the app under `public` is then never reached.
+- A prefix matches whole path segments, so `/rpc` does not match `/rpcx`.
+
 ### Numbering documents
 
 A number such as a ticket's or a deal's is a server field that counts up in each tenant. `repos.deals.next('number', scope)` returns the next one: 1, then 2, and so on. Calls at the same time get different numbers. The crm's create takes one, and gives it to the generated create as its third argument:
@@ -1121,6 +1131,406 @@ A number such as a ticket's or a deal's is a server field that counts up in each
 - **Never run code that numbers another way beside code that uses `next`.** The old code does not move the counter. Stop the old version before the new one writes. If you roll back and the old code writes documents, stop writes and start the counters again before you return to `next`. Do that in a new migration: `migrate()` does not run an applied one again.
 - Transactions that count on the same counter at the same time wait for each other or run again. Keep slow work, such as an HTTP call, out of them. Where gaps are allowed, call `next` before the transaction.
 - To number documents that exist, or to start a counter above 1, write a migration. The store's README has both: [`@latticecms/store-mongo`](../store-mongo#sequences).
+
+### A method that takes a file
+
+Lattice has no file field. The app owns a storage port, which signs URLs and checks, copies and removes objects. A collection holds each file's metadata, so access and tenancy cover it. Upload with a presigned URL by default, and always when a guest or an anonymous caller can upload. A small file from a signed-in caller can be a method's input instead.
+
+#### A presigned upload
+
+`prepare` signs a URL that the client PUTs the file to. `confirm` checks the stored bytes and makes the file ready. `AppUseCase` is the app's family, and `AppCtx` is `UseCase.Ctx<typeof AppUseCase>`. Its actor has a `userId` and an `organizationId`.
+
+```ts
+import { randomUUID } from 'node:crypto';
+import {
+  collection,
+  framework,
+  LatticeError,
+  type Repo,
+} from '@latticecms/core';
+import { Port } from 'hexok';
+import { z } from 'zod';
+import { type AppCtx, AppUseCase } from './app-use-case.js';
+```
+
+The storage port:
+
+```ts
+export abstract class FileStorage extends Port('FileStorage') {
+  /** A URL that takes PUTs to `key`, for a few minutes. */
+  abstract signPut(key: string): Promise<string>;
+  /** A URL that downloads `key` as an attachment, with this name and type, for a few minutes. */
+  abstract signGet(
+    key: string,
+    file: { name: string; type: string },
+  ): Promise<string>;
+  /** The object's size and first 4 KB, as stored, or null when there is none. */
+  abstract inspect(
+    key: string,
+  ): Promise<{ size: number; start: Uint8Array } | null>;
+  /** Copies the bytes of `from`, and none of its metadata. Does nothing when there is no `from`. */
+  abstract copy(from: string, to: string): Promise<void>;
+  abstract put(key: string, bytes: Uint8Array): Promise<void>;
+  abstract remove(key: string): Promise<void>;
+}
+```
+
+```ts
+export const Files = collection('files', {
+  schema: z.object({
+    name: z.string().min(1).max(200),
+    uploaderId: z.string(),
+    status: z.enum(['pending', 'ready']),
+    key: z.string(),
+    // Read from the stored bytes, once the file is ready.
+    type: z.string().optional(),
+    size: z.number().int().optional(),
+  }),
+  tenant: 'organizationId',
+});
+```
+
+```ts
+const nameInput = z.object({ name: z.string().min(1).max(200) });
+
+export class PrepareFile extends AppUseCase('files.prepare', {
+  collection: Files,
+  input: nameInput,
+  output: z.object({ id: z.string(), url: z.string() }),
+  summary:
+    'Start an upload. PUT the file to the url, then confirm it by its id.',
+  effect: 'write',
+}) {
+  constructor(
+    private readonly deps: { files: Repo<typeof Files>; storage: FileStorage },
+  ) {
+    super();
+  }
+
+  async execute(ctx: AppCtx, { name }: z.output<typeof nameInput>) {
+    const scope = await ctx.access.scope(Files, 'prepare');
+    const key = `staged/${randomUUID()}`;
+    const url = await this.deps.storage.signPut(key);
+    const { id } = await this.deps.files.insert(
+      { name, key, uploaderId: ctx.actor.userId, status: 'pending' },
+      scope,
+    );
+    return { id, url };
+  }
+}
+```
+
+The type a client declares, in the PUT or anywhere else, is only a claim. `confirm` reads the type from the first bytes, and allows only the types it lists:
+
+```ts
+const signatures = [
+  { type: 'application/pdf', bytes: [0x25, 0x50, 0x44, 0x46, 0x2d] },
+  {
+    type: 'image/png',
+    bytes: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+  },
+  { type: 'image/jpeg', bytes: [0xff, 0xd8, 0xff] },
+];
+
+/** The type the first bytes show, or undefined when it is not allowed. */
+export function sniff(start: Uint8Array): string | undefined {
+  return signatures.find(({ bytes }) =>
+    bytes.every((byte, i) => start[i] === byte),
+  )?.type;
+}
+```
+
+```ts
+const maxSize = 20 * 1024 * 1024;
+
+export class ConfirmFile extends AppUseCase('files.confirm', {
+  collection: Files,
+  // Only the id. A client could forge a type or a size.
+  input: z.object({ id: z.string() }),
+  output: Files.clientOutput,
+  summary:
+    'Finish an upload, by its id. Refuses a missing or large file, and a type that is not allowed.',
+  effect: 'write',
+}) {
+  constructor(
+    private readonly deps: { files: Repo<typeof Files>; storage: FileStorage },
+  ) {
+    super();
+  }
+
+  async execute(ctx: AppCtx, { id }: { readonly id: string }) {
+    const { files, storage } = this.deps;
+    const scope = await ctx.access.scope(Files, 'confirm');
+    const file = await files.get(id, scope);
+    if (file === null)
+      throw LatticeError.NOT_FOUND({ collection: Files.slug, id });
+
+    // Refuse a bad file before copying it.
+    await this.check(file.key);
+    // The client can still write to file.key, so keep a copy that it cannot
+    // write to, and check that. Each call has its own copy.
+    const key = `files/${randomUUID()}`;
+    await storage.copy(file.key, key);
+    const checked = await this.check(key);
+
+    const ready = await files.update(
+      id,
+      { ...checked, key, status: 'ready' },
+      scope,
+      { if: { status: { eq: 'pending' } } },
+    );
+    if (ready === null) {
+      // Another confirm won, with its own copy.
+      await storage.remove(key);
+      throw LatticeError.NOT_FOUND({ collection: Files.slug, id });
+    }
+    return ready;
+  }
+
+  private async check(key: string) {
+    const object = await this.deps.storage.inspect(key);
+    if (object === null) throw refused('No file was uploaded');
+    const type = object.size <= maxSize ? sniff(object.start) : undefined;
+    if (type === undefined) {
+      await this.deps.storage.remove(key);
+      throw refused('The file is too large, or its type is not allowed');
+    }
+    return { type, size: object.size };
+  }
+}
+
+const refused = (message: string) =>
+  LatticeError.VALIDATION({ issues: [{ path: ['id'], message }] });
+```
+
+The client's URL works until it expires, even after `confirm`. So a check of the uploaded object proves nothing about what is there later. `confirm` copies it to a key that no client has a URL for, and checks the copy.
+
+A computer usually picks the program that opens a saved file by its extension. A file can pass the check and still be named `resume.html`, so a download takes its extension from the checked type:
+
+```ts
+const extensions = new Map([
+  ['application/pdf', '.pdf'],
+  ['image/png', '.png'],
+  ['image/jpeg', '.jpg'],
+]);
+
+/** The client's name, with the extension of the type that was checked. */
+export function downloadName(name: string, type: string): string {
+  const base = name
+    .replace(/\.(pdf|png|jpe?g)$/i, '')
+    // At most 240 bytes of UTF-8. Many file systems allow 255 in a name.
+    .slice(0, 80)
+    // A dot left in the name could be taken for an extension.
+    .replace(/[^\p{L}\p{M}\p{N} _-]+/gu, '_')
+    .trim();
+  return `${base || 'file'}${extensions.get(type) ?? ''}`;
+}
+```
+
+```ts
+export class DownloadFile extends AppUseCase('files.download', {
+  collection: Files,
+  input: z.object({ id: z.string() }),
+  output: z.object({ url: z.string() }),
+  summary: 'Get a short-lived URL that downloads a file, by its id.',
+  effect: 'read',
+}) {
+  constructor(
+    private readonly deps: { files: Repo<typeof Files>; storage: FileStorage },
+  ) {
+    super();
+  }
+
+  async execute(ctx: AppCtx, { id }: { readonly id: string }) {
+    const file = await this.deps.files.get(
+      id,
+      await ctx.access.scope(Files, 'download'),
+    );
+    if (file?.type === undefined) {
+      throw LatticeError.NOT_FOUND({ collection: Files.slug, id });
+    }
+    const { key, name, type } = file;
+    // The extension decides what opens a saved file, so the client cannot set it.
+    const download = { name: downloadName(name, type), type };
+    return { url: await this.deps.storage.signGet(key, download) };
+  }
+}
+```
+
+```ts
+const ready = () => ({ status: { eq: 'ready' } }) as const;
+
+export const lattice = framework({ family: AppUseCase }).collection(Files, {
+  // No create, update or delete: only the methods write.
+  operations: ['find', 'count', 'countBy', 'get'],
+  access: {
+    read: ready,
+    download: ready,
+    prepare: () => true,
+    // Only its uploader, and only while it is pending.
+    confirm: ({ actor }) => ({
+      uploaderId: { eq: actor.userId },
+      status: { eq: 'pending' },
+    }),
+  },
+  methods: {
+    prepare: PrepareFile,
+    confirm: ConfirmFile,
+    download: DownloadFile,
+  },
+});
+```
+
+```ts
+const { app } = lattice.build({
+  store,
+  events,
+  methods: ({ repos: { files } }) => ({
+    files: {
+      prepare: new PrepareFile({ files, storage }),
+      confirm: new ConfirmFile({ files, storage }),
+      download: new DownloadFile({ files, storage }),
+    },
+  }),
+});
+```
+
+The client uses the presigned URL between the two calls:
+
+```ts
+const { id, url } = await client.files.prepare({ name: file.name });
+const put = await fetch(url, { method: 'PUT', body: file });
+if (!put.ok) throw new Error('The upload failed');
+await client.files.confirm({ id });
+// Later, for anyone who can read the file:
+const download = await client.files.download({ id });
+```
+
+If the answer to `confirm` is lost, or it is `NOT_FOUND`, call `get`. A file that it returns is ready. A browser also needs the bucket's CORS rule to allow a `PUT` with a `Content-Type` header from the app's origin.
+
+**Who can do what**
+
+- **Everyone in the organization can download every ready file here.** For private files, such as resumes, narrow `read` and `download` together. Keep `status` in the rule, or pending rows can be read, and let in the uploader, who calls `get` after a lost answer. With the same rule, a caller gets a URL only for a file they can read. The URL works for anyone who has it, until it expires.
+- **Limit how often a caller can call `prepare`,** or how many pending files each can have. A PUT URL does not limit the size unless your storage can sign a limit.
+- **An anonymous caller** has no user id for `confirm` to match, so the upload comes before any identity.
+  - **To start,** the server makes a random token, stores it with an expiry, and signs a PUT to a key bound to it. The server chooses the key, under a prefix that a lifecycle rule expires. Rate-limit this call at the edge.
+  - **To submit,** check the input and read the token before you copy anything. If the token is used, answer that the submission was already made, without its data. If it is missing or expired, refuse. Rate-limit this call too.
+  - **Then copy the file** from the key in the token's row, and check the copy, as `confirm` does. If that fails, the token still works. In one `transaction`, mark the token used with a conditional write that also checks its expiry, and insert the row that has the new key. This needs a store [with transactions](#transactions).
+  - **If the conditional write finds no usable token,** throw so that nothing is written. Delete the copy, and read the token again to choose the answer. After any other error, keep the copy: the write may have committed.
+  - **Keep a used token for a while after it expires.** If an answer is lost, a retry then learns that the submission was made, and the caller does not submit twice.
+  - **The server sets the tenant,** from the document that the submission is for, such as a job. Never take it from the input.
+  - **If the key is not in this collection,** put the copy under a different prefix. Otherwise the cleanup below deletes it.
+
+**What the storage adapter must do**
+
+- **Keep the bucket private.** A `key` is in what clients read, and is not a secret.
+- **`copy` replaces the object's metadata,** and does not keep the client's `Content-Encoding`. S3 keeps it by default, so set `MetadataDirective: 'REPLACE'`. Otherwise a browser can decode the download into bytes that nothing checked.
+- **`inspect` is one ranged GET of the bytes as stored,** not decoded by the HTTP client. Its `Content-Range` has the object's full size. S3 refuses a range of an empty object: return a size of 0 and no bytes. It also answers 403 for a missing object unless the app has `s3:ListBucket`. Grant that, and return null only for a 404.
+- **`signGet` sets two response headers.** `Content-Type` is the stored `type`. `Content-Disposition` is `` `attachment; filename*=UTF-8''${encodeURIComponent(name)}` ``. If the app serves the bytes itself, also send `X-Content-Type-Options: nosniff`.
+- **Test every method on the storage you use,** and `signPut` from a browser. Services that are compatible with S3 can differ. Some versions of the AWS SDK add the checksum of an empty body to a presigned PUT, and the upload then fails. A signed `Content-Type` must match the one the browser sends.
+
+**What the check does not show**
+
+- **The first bytes show how a file starts, and no more.** The rest can be anything, including a virus or a second format. Serve files only as attachments, and scan them if people open them.
+- **Text has no signature.** Check it only after `sniff` finds nothing, and pass the object's `size` to the check. Do not add it to `signatures`: an entry with no bytes matches every file. Refuse an empty file and a NUL byte, then decode with `new TextDecoder('utf-8', { fatal: true }).decode(start, { stream: size > start.length })`. `stream` allows a character cut off at 4 KB. This checks only those bytes, and HTML passes. Store it as `text/plain`, and add `.txt` for it to `extensions`.
+- **A zip's first bytes do not say which format it is,** such as DOCX, XLSX or ODT. Use a parser for the format. A zip's directory is at its end, which `inspect` does not read, so give the port a method that reads the checked copy. Limit how many entries the parser reads and how far each one expands. A DOCM, which can hold macros, is a zip too.
+
+**Cleaning up**
+
+- **Expire `staged/` with a lifecycle rule.** `confirm` leaves the upload there when it succeeds. In a versioned bucket, expire old versions too.
+- **Delete an old `pending` row only if it is still pending.** `confirm` has no age limit, so its uploader can confirm it while the job runs. `files.remove(id, unscoped, { if: { status: { eq: 'pending' } } })` never removes a ready file. A `confirm` that loses to it is `NOT_FOUND`, and deletes its copy.
+- **An object under `files/` can have no row,** after a crash or an error. `confirm` keeps its copy when `update` throws, since the write may have committed. Delete an object only if it is at least a day old and no row in any tenant has its key. Look the key up with `unscoped`: one tenant's rows would make every other tenant's files look unused.
+- **Give each collection that holds keys its own prefix.** If two share `files/`, a job that checks one collection deletes the other's files. Do not share a prefix between environments either. Put no lifecycle rule on it, except one that expires only noncurrent versions in a versioned bucket.
+
+#### A small file in the input
+
+A method can take a `Blob`. This one stores the bytes first, so its row never names an object that was not stored. The server makes the id, never the client. `insert` takes it as [a given id](#repo-and-doc), and the key uses it:
+
+```ts
+const uploadInput = z.object({
+  name: z.string().min(1).max(200),
+  file: z.instanceof(Blob),
+});
+
+export class UploadFile extends AppUseCase('files.upload', {
+  collection: Files,
+  input: uploadInput,
+  output: Files.clientOutput,
+  summary: 'Upload a small file.',
+  effect: 'write',
+}) {
+  constructor(
+    private readonly deps: { files: Repo<typeof Files>; storage: FileStorage },
+  ) {
+    super();
+  }
+
+  async execute(ctx: AppCtx, { name, file }: z.output<typeof uploadInput>) {
+    const scope = await ctx.access.scope(Files, 'upload');
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    // Not file.type, which the client sets.
+    const type = sniff(bytes);
+    if (type === undefined) {
+      throw LatticeError.VALIDATION({
+        issues: [{ path: ['file'], message: 'Its type is not allowed' }],
+      });
+    }
+    const id = randomUUID();
+    const key = `files/${id}`;
+    await this.deps.storage.put(key, bytes);
+    return this.deps.files.insert(
+      {
+        name,
+        key,
+        type,
+        size: bytes.length,
+        uploaderId: ctx.actor.userId,
+        status: 'ready',
+      },
+      scope,
+      { id },
+    );
+  }
+}
+```
+
+Add `upload: () => true` to the collection's `access`, `upload: UploadFile` to its `methods`, and `upload: new UploadFile({ files, storage })` to the `methods` in `build()`.
+
+A file needs `@ts-pf/file`'s `MultipartCodec` on both the server and the client. `FetchHandler`, `HandlerPlugin` and `RequestLimitPlugin` are from `@ts-pf/server-http`, and `PFError` is from `@ts-pf/protocol`. Give the upload its own handler and prefix, such as `/uploads`, and only this procedure. Every other call then keeps its own smaller limit, and can be a stream procedure, which this codec cannot serve:
+
+```ts
+const maxFileSize = 2 * 1024 * 1024;
+
+/** Refuses a caller with no session before the body is read. */
+const signedInOnly: HandlerPlugin = {
+  name: 'signed-in-only',
+  async onRequest({ request }) {
+    if (await isSignedIn(request)) return undefined;
+    throw new PFError({ code: 'UNAUTHORIZED', status: 401 });
+  },
+};
+
+// Only this procedure. Any other is a 404, before its body is decoded.
+const uploads = new FetchHandler<CallContext<Actor>>(
+  { files: { upload: app.files.upload } },
+  {
+    codec: new MultipartCodec({ maxFiles: 1, maxFileSize }),
+    plugins: [
+      signedInOnly,
+      // The file, and room for the rest of the body.
+      new RequestLimitPlugin({ maxBodySize: maxFileSize + 64 * 1024 }),
+    ],
+  },
+);
+```
+
+Keep the `CallContext<Actor>`: a plain object of procedures has no context type of its own, so without it `handle` would take any context. `uploads` takes the same `context` as `/rpc`, which checks the session again and builds the actor. The client uses `new FetchLink({ url: '/uploads', codec: new MultipartCodec(), headers })`, only for this call. Give it the same `headers` or `fetch` as the `/rpc` link, with the organization if the app sends one. Without them, a caller with a bearer token is refused. Install `@ts-pf/file` at the same version as the app's other `@ts-pf/*` packages.
+
+- **The handler reads the body before it builds the context.** There is no actor yet, so without `signedInOnly` anyone can make the server read up to `maxBodySize`, even with no session. `isSignedIn` is the app's own function. It checks the session, not only that a header is there, and reads only the headers. If browsers on another origin call this, list `CORSPlugin` first.
+- **If the session is in a cookie, also check `Origin` in `onRequest`, on every handler.** Allow only a list of origins: the app's, and any other front end that you trust. Refuse `null`. Choose what to do when there is no `Origin`: browsers send one with a POST, but other clients may not. A form on another site can send multipart or `text/plain` with no preflight. A handler for JSON reads `text/plain` too. `SameSite` cookies stop many of these requests, but not all. A bearer token that the client adds itself is not sent this way.
+- **`maxFileSize` does not limit what is read.** The codec checks it after `formData()` has read the whole body. `RequestLimitPlugin` stops sooner. Give every handler one: without it, even a JSON handler reads a whole multipart body before it refuses it.
+- **Leave it out of the MCP tools.** `all()` makes it a tool with no declared inputs, and a model cannot send it a `Blob`. Exclude it, and tell `$coverage`: `all(tk, { exclude: [tk.files.upload] })` and `tk.$coverage({ toolsets, exclude: [tk.files.upload] })`.
+- **The descriptions cannot show its input.** The catalog marks it `unavailable`, with a reason. OpenAPI says "Schema unavailable" under an `application/json` body, though the call is multipart. The admin does not show the method.
 
 ### Masking by role
 
@@ -1710,4 +2120,4 @@ These are not built. [docs/architecture.md](../../docs/architecture.md#known-lim
 - An `@hexok/authz` adapter for `Access`. It waits for hexok to release `@hexok/authz`.
 - `entity`: a collection backed by a hexok `Entity` instead of a schema.
 - A store per collection. One `build({ store })` serves every collection.
-- File uploads: a file field. An app stores files through its own storage port, and keeps their metadata in a collection.
+- File uploads: a file field. An app stores files through its own storage port, and keeps their metadata in a collection. See [A method that takes a file](#a-method-that-takes-a-file).
