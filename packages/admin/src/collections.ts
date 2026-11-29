@@ -30,7 +30,7 @@ export type Collection = {
   readonly label: LatticeMeta['label'];
   readonly operations: Partial<Record<Operation, Procedure>>;
   readonly relations: readonly Relation[];
-  /** Its methods: the procedures its use cases declare, by name. */
+  /** Its methods whose input has a JSON Schema, by name. */
   readonly methods: readonly Method[];
   /** Every procedure of the collection, so a write can refresh them all. */
   readonly procedures: readonly Procedure[];
@@ -96,7 +96,11 @@ export function collectionsOf(catalog: Catalog): Collection[] {
           set: meta.operation === 'set' ? procedure : known?.set,
         });
       } else if (meta.operation === 'method') {
-        methods.push({ name: meta.method, procedure });
+        // Without a JSON Schema, such as for a file, the admin cannot build a
+        // form, and a call may need fields it cannot send.
+        if (procedure.input !== undefined) {
+          methods.push({ name: meta.method, procedure });
+        }
       } else {
         operations[meta.operation] = procedure;
       }
