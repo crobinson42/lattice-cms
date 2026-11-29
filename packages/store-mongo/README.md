@@ -65,6 +65,40 @@ Lattice uses `store.transaction(work)` for a delete that cascades or nullifies r
 - A standalone server has no transactions, so there `work` runs in order, on the store itself, without atomicity. Lattice's deletes write the parent last, so a failure partway leaves the parent in place, and the children already changed stay changed. Run production on a replica set; a single-node replica set is enough.
 - An index is never built inside a transaction.
 
+## Sequences
+
+`repos.tickets.next('number', scope)` counts in the `_sequences` collection, with one document for each counter. Each call is one `findOneAndUpdate` with `$inc`, which creates the counter on its first call. Core's README has [the recipe](../core#numbering-documents).
+
+| Counter | `_id` | `value` |
+| --- | --- | --- |
+| A tenanted collection's field | `JSON.stringify(['tickets.number', tenantId])` | The last number given |
+| A global collection's field | `JSON.stringify(['tickets.number'])` | The last number given |
+
+- In a transaction, the count commits or rolls back with it. On a standalone server nothing rolls back, so an insert that fails leaves a gap.
+- A counter is one document. Transactions that count on the same one at the same time conflict, and the driver runs all but one again. So keep them short.
+- Inside a transaction, call `next` only on the repos it gives. A call on the outer repos is not part of the transaction, and it can wait for a transaction that has already counted on the same counter.
+- Do not name a collection `_sequences`, `_migrations` or `_migrations_lock`.
+
+`next` starts at 1 and does not look at the documents. When documents already have numbers, such as after an import, a migration starts each counter at the highest one, with no writes to the app while it runs. In `up`:
+
+```ts
+type Counter = { _id: string; value: number };
+
+const used = db.collection('tickets').aggregate<Counter>([
+  { $match: { number: { $type: 'number' } } },
+  { $group: { _id: '$organizationId', value: { $max: '$number' } } },
+]);
+for await (const { _id: organizationId, value } of used) {
+  await db.collection<Counter>('_sequences').updateOne(
+    { _id: JSON.stringify(['tickets.number', organizationId]) },
+    { $max: { value } },
+    { upsert: true },
+  );
+}
+```
+
+`$max` never lowers a counter, so it is safe to run again. Every document needs a number first. The crm's [`0003-number-deals.ts`](../../examples/crm/src/infra/migrations/0003-number-deals.ts) numbers documents that have none, from the same counters.
+
 ## Queries
 
 - `where` translates operator by operator: `eq`, `ne`, `in`, `nin`, `gt`, `gte`, `lt` and `lte` become their `$` operators. `contains` is a case-insensitive regex with every metacharacter escaped. `exists: true` is `{ $ne: null }` and `exists: false` is `{ $eq: null }`, because in Lattice null does not exist. `and` and `or` become `$and` and `$or`.
@@ -113,9 +147,10 @@ The app lists its migrations explicitly, in id order:
 // examples/crm/src/infra/migrations/index.ts
 import m0001 from './0001-backfill-deal-archived.js';
 import m0002 from './0002-backfill-membership-name.js';
+import m0003 from './0003-number-deals.js';
 
 /** The app's data migrations, in id order. `migrate()` runs each once. */
-export const migrations = [m0001, m0002];
+export const migrations = [m0001, m0002, m0003];
 ```
 
 At startup, start the store, then migrate, then create indexes, as in [Wiring](#wiring). A migration can fix duplicates before a unique index is built, and drop an index the app changed, which `ensure()` never does. A migration that needs an index of its own creates it with `db.collection(name).createIndex()`.
@@ -144,7 +179,7 @@ The command starts the store, runs `migrate()` with a `ConsoleLogger`, stops the
 
 Each store call is one OpenTelemetry client span, a child of the active span, through `@opentelemetry/api`. With no SDK registered it is a no-op. The tracer is `@latticecms/store-mongo`.
 
-- The span is named `{operation} {collection}`, such as `find deals`, after the Mongo command the call runs: `find` (find, get, getMany), `aggregate` (count, countBy), `insert`, `findAndModify` (update, remove) and `createIndexes` (ensure).
+- The span is named `{operation} {collection}`, such as `find deals`, after the Mongo command the call runs: `find` (find, get, getMany), `aggregate` (count, countBy), `insert`, `findAndModify` (update, remove, next) and `createIndexes` (ensure). A `next` span's collection is `_sequences`.
 - Attributes: `db.system.name` (`mongodb`), `db.namespace` (the database), `db.operation.name` and `db.collection.name`.
 - A transaction is one `transaction` span, and the calls in it are its children.
 - A failed call sets status ERROR and `error.type`: Lattice's code, such as `CONFLICT`, or the error's name. It records no exception event, since a driver's message can quote a document's values, such as a duplicate key.

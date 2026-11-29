@@ -49,6 +49,22 @@ const valueTypes = [
   'maxKey',
 ];
 
+/** The Mongo collection `next` keeps its counters in. */
+const sequences = '_sequences';
+
+/** A counter: the last number `next` gave. */
+type Counter = { readonly _id: string; readonly value: number };
+
+/**
+ * A counter's `_id`, such as `["tickets.number","org_1"]`. JSON, so no two
+ * pairs share one, and a migration can write it. The README documents it.
+ */
+function counterId(sequence: string, tenantId: string | undefined): string {
+  return JSON.stringify(
+    tenantId === undefined ? [sequence] : [sequence, tenantId],
+  );
+}
+
 /**
  * The port's operations on one database, optionally inside a session. The
  * store runs them without one, and a transaction's view of the store with
@@ -364,6 +380,22 @@ export class MongoOperations {
         }),
       );
       return doc === null ? null : this.#toDoc(doc);
+    });
+  }
+
+  async next(sequence: string, tenantId?: string): Promise<number> {
+    return this.#traced('findAndModify', sequences, async () => {
+      const counter = await this.db
+        .collection<Counter>(sequences)
+        .findOneAndUpdate(
+          { _id: counterId(sequence, tenantId) },
+          { $inc: { value: 1 } },
+          { upsert: true, returnDocument: 'after', ...this.#session },
+        );
+      if (counter === null) {
+        throw new Error(`MongoStore: no counter for "${sequence}"`);
+      }
+      return counter.value;
     });
   }
 

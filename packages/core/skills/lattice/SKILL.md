@@ -50,6 +50,8 @@ Walk these steps before you edit files.
 
 A story that stores a new kind of thing is a collection. Run `lattice collection <slug>` in the app: it writes the file, a test, the registration and the events catalog entries. Then edit the schema. Read [references/collection.md](references/collection.md) and [references/cli.md](references/cli.md).
 
+A field only the server writes, such as a number, a status or an author, goes in `serverFields`. A number comes from `next`.
+
 A new field on an existing collection is a schema change. When stored documents lack it, add a data migration with `lattice migration <name>`.
 
 ### 2. Access
@@ -100,6 +102,7 @@ Use hexok and ts-pf directly for these, with their skills (`hexok`, `ts-pf-*`).
 - No casts, no `any`, no `!`. A type error from Lattice names the rule; fix the code, not the type.
 - No parallel primitive. A use case is a hexok `UseCase` from the family. An event is a hexok `Event` in the app's one catalog. A procedure comes from the framework.
 - The tenant field is stamped, never written. It is not in create or update input.
+- A server field is never in create or update input. Set it with the generated create's third argument, never by spreading it into `input`.
 - A collection event stays inside the product. Map it to an integration event or a webhook at the edge.
 - Generated code reads the stored shape. A migration reads the raw database, because old documents have the old shape.
 

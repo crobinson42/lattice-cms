@@ -17,6 +17,8 @@ export const Deals = collection('deals', {
   schema: z.object({
     // The messages are what a form shows at the field.
     title: z.string().min(1, 'Enter a title'),
+    // Counted up in each organization, from 1: see CreateDeal.
+    number: z.int().positive(),
     // An archived deal still refers to its company, so it restricts too.
     companyId: ref('companies'),
     amount: z
@@ -39,8 +41,13 @@ export const Deals = collection('deals', {
       fields: z.object({ role: contactRole }),
     }),
   },
+  // Set by create, delete and close. No client writes them.
+  serverFields: ['number', 'archived', 'closedAt'],
   // Only managers and support see amounts: the contract's fields rule.
   maskable: ['amount'],
-  // The pipeline view: one organization's deals in a stage, newest first.
-  indexes: [{ fields: { organizationId: 1, stage: 1, createdAt: -1 } }],
+  indexes: [
+    // The pipeline view: one organization's deals in a stage, newest first.
+    { fields: { organizationId: 1, stage: 1, createdAt: -1 } },
+    { fields: { organizationId: 1, number: 1 }, unique: true },
+  ],
 });

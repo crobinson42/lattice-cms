@@ -22,6 +22,7 @@ export function DealOverview({
     <DetailList
       label="Overview"
       details={[
+        { label: 'Number', value: `#${deal.number}` },
         { label: 'Company', value: <CompanyInline company={deal.companyId} /> },
         {
           label: 'Amount',
@@ -63,5 +64,5 @@ export function DealOverview({
 
 /** DealOverview's place while the deal loads. */
 export function DealOverviewSkeleton() {
-  return <DetailListSkeleton rows={6} />;
+  return <DetailListSkeleton rows={7} />;
 }

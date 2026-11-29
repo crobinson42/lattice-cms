@@ -206,7 +206,8 @@ type Entries = Record<string, Entry>;
 
 type Ops<Col extends AnyCollection> = Operations<
   Col['schema']['shape'],
-  TenantField<Col>
+  TenantField<Col>,
+  Col['clientInput']['shape']
 >;
 
 /**
@@ -774,6 +775,26 @@ type GeneratedBody<
 ) => Promise<z.output<Schemas_['output']>>;
 
 /**
+ * Create's body. On a collection with `serverFields` it also takes their
+ * values, apart from the input: an override's `execute` receives the
+ * caller's raw input, so spreading that into trusted values would let a
+ * caller set a server field.
+ */
+type CreateBody<Col extends AnyCollection, Ctx> = (
+  ctx: Ctx,
+  input: CreateInput<Col>,
+  ...server: [Col['serverFields'][number]] extends [never]
+    ? []
+    : [
+        server?: {
+          readonly [K in Col['serverFields'][number]]?: z.input<
+            Col['schema']
+          >[K];
+        },
+      ]
+) => Promise<z.output<Ops<Col>['create']['output']>>;
+
+/**
  * The body of each operation the app overrides, by slug, and of each
  * overridden relation operation by relation name: what an override may
  * call. An operation that is not overridden is not here, so no override
@@ -787,10 +808,9 @@ type GeneratedBody<
  */
 type Generated<in out E extends Entries, in Ctx> = {
   [S in keyof E as [keyof E[S]['overrides']] extends [never] ? never : S]: {
-    [A in keyof E[S]['overrides'] & Action]: GeneratedBody<
-      Ops<E[S]['collection']>[A],
-      Ctx
-    >;
+    [A in keyof E[S]['overrides'] & Action]: A extends 'create'
+      ? CreateBody<E[S]['collection'], Ctx>
+      : GeneratedBody<Ops<E[S]['collection']>[A], Ctx>;
   } & {
     [R in keyof E[S]['overrides'] & keyof E[S]['collection']['relations']]: {
       [Op in keyof E[S]['overrides'][R] & RelationOp]: GeneratedBody<
@@ -1222,6 +1242,22 @@ export class Framework<
         `Lattice: ${slug} needs exactly one fields rule for each maskable field (${maskable.join(', ') || 'none'}); it has ${given.join(', ') || 'none'}`,
       );
     }
+    // The generated create with nothing to write a required server field:
+    // every call would fail. With a hook or an override, the write checks.
+    const unset = collection.serverFields.find((field) => {
+      const schema = collection.schema.shape[field];
+      return schema !== undefined && !z.safeParse(schema, undefined).success;
+    });
+    if (
+      unset !== undefined &&
+      listed.includes('create') &&
+      overrides.create === undefined &&
+      collection.beforeChange === undefined
+    ) {
+      throw new Error(
+        `Lattice: ${slug} exposes create, and nothing sets its server field "${unset}"; override create, set it in beforeChange, or give it a default`,
+      );
+    }
     const cascading = collection.refs.find((ref) => ref.onDelete === 'cascade');
     if (overrides.delete !== undefined && cascading !== undefined) {
       throw new Error(
@@ -1396,7 +1432,7 @@ export class Framework<
     const slices = this.entries.flatMap((entry) => {
       if (!hasSlice(entry)) return [];
       const { collection, overrides } = entry;
-      const ops = operations(collection.schema, collection.output);
+      const ops = operations(collection.clientInput, collection.output);
       const operationsOf = entry.operations.map((action) => {
         // A read takes `populate`: one schema, for its input and its body.
         const populate = populateInput(
@@ -1751,7 +1787,7 @@ function contractOf(
     if (!hasSlice(entry)) continue;
     const { collection, operations: listed, methods, overrides } = entry;
     const slice: Record<string, RuntimeProcedure | RuntimeRelation> = {};
-    const ops = operations(collection.schema, collection.output);
+    const ops = operations(collection.clientInput, collection.output);
     const doc = collection.clientOutput;
     const { slug, label } = collection;
     for (const action of listed) {

@@ -51,11 +51,11 @@ describe.each(backends)('MCP at /mcp on $name', (backend) => {
     await setup.member('mo', 'org-a', 'manager');
     // A fraction: a UUID or hex id never holds a ".", so no id can match it.
     const ours = await setup.repos.deals.insert(
-      { title: 'Ours', companyId: 'c1', amount: 4242.5 },
+      { title: 'Ours', number: 1, companyId: 'c1', amount: 4242.5 },
       tenancy.scope(Deals, 'org-a'),
     );
     const theirs = await setup.repos.deals.insert(
-      { title: 'Theirs', companyId: 'c2', amount: 99 },
+      { title: 'Theirs', number: 1, companyId: 'c2', amount: 99 },
       tenancy.scope(Deals, 'org-b'),
     );
     return {

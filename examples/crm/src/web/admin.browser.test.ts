@@ -101,9 +101,14 @@ describe('the admin in a browser', () => {
       { name: 'Cara', email: 'cara@people.test', companyId: people.id },
       tenancy.scope(Contacts, a),
     );
+    // From the counter, so a deal created in the browser gets the next one.
+    const number = await crm.repos.deals.next(
+      'number',
+      tenancy.scope(Deals, a),
+    );
     dealA = (
       await crm.repos.deals.insert(
-        { title: 'Deal A', companyId: acme.id, amount: 100 },
+        { title: 'Deal A', number, companyId: acme.id, amount: 100 },
         tenancy.scope(Deals, a),
       )
     ).id;
@@ -113,7 +118,7 @@ describe('the admin in a browser', () => {
       tenancy.scope(Companies, b),
     );
     await crm.repos.deals.insert(
-      { title: 'Deal B', companyId: beta.id, amount: 200 },
+      { title: 'Deal B', number: 1, companyId: beta.id, amount: 200 },
       tenancy.scope(Deals, b),
     );
 
@@ -181,6 +186,10 @@ describe('the admin in a browser', () => {
     await openList(page, 'Deals');
     await page.getByRole('link', { name: 'New deal' }).click();
     await page.getByLabel('Title').fill('Deal C');
+    // The server sets these, so the form does not ask for them.
+    for (const field of ['Number', 'Archived', 'Closed at']) {
+      expect(await page.getByLabel(field).count()).toBe(0);
+    }
     await page.getByLabel('Company id').fill('Acme');
     await page.getByRole('button', { name: 'Acme A' }).click();
     await page.getByLabel('Amount').fill('500');

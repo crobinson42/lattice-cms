@@ -61,5 +61,6 @@ These are not decided yet. Treat them as context, not rules.
 | [0046](0046-a-grouped-count-is-its-own-operation.md) | A grouped count is its own operation | default | ts-pf can type a procedure's output from a scalar input, so `count` could take `groupBy` and still type both outputs exactly. |
 | [0047](0047-tenant-of-is-a-map-by-tenant-field.md) | `tenantOf` is a map by tenant field, and `tenancy.none` is no tenant | default | Support staff need to write across tenants, an app needs a bypass decided by something the actor cannot carry, or a second app needs restrict, cascade or nullify between two tenant fields. |
 | [0048](0048-a-collection-lists-the-operations-it-exposes.md) | A collection lists the generated operations it exposes | default | An app needs a relation's `list` without `get`, or its `set` without `update`. Or an app needs an operation on one surface, such as `/rpc`, and off another. |
+| [0049](0049-server-fields-are-listed-and-numbered-by-the-store.md) | Server fields are a list, and the store counts their numbers | default | An update override must set a server field and keep the generated update. Or an app needs a sequence that is not a field, such as one number across two collections. |
 
 2 superseded records are history and not listed. Do not follow them.

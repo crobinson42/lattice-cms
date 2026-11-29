@@ -450,3 +450,64 @@ describe('the lock', () => {
     expect(await db().collection('_migrations_lock').countDocuments()).toBe(0);
   });
 });
+
+describe('the counters of next', () => {
+  it('are in _sequences, where a migration starts one after the numbers in use', async () => {
+    type Ticket = { _id: string; organizationId: string; number: number };
+    type Counter = { _id: string; value: number };
+    await db()
+      .collection<Ticket>('tickets')
+      .insertMany([
+        { _id: 'a', organizationId: 'org_1', number: 7 },
+        { _id: 'b', organizationId: 'org_1', number: 12 },
+        { _id: 'c', organizationId: 'org_2', number: 3 },
+      ]);
+    // As the README shows it.
+    const start: Migration = {
+      id: 1,
+      name: 'start-ticket-numbers',
+      async up({ db }) {
+        const used = db
+          .collection('tickets')
+          .aggregate<Counter>([
+            { $match: { number: { $type: 'number' } } },
+            { $group: { _id: '$organizationId', value: { $max: '$number' } } },
+          ]);
+        for await (const { _id: organizationId, value } of used) {
+          await db
+            .collection<Counter>('_sequences')
+            .updateOne(
+              { _id: JSON.stringify(['tickets.number', organizationId]) },
+              { $max: { value } },
+              { upsert: true },
+            );
+        }
+      },
+    };
+
+    const logger = new MemoryLogger();
+    await migrate(store, [start], { logger });
+    expect(await store.next('tickets.number', 'org_1')).toBe(13);
+    expect(await store.next('tickets.number', 'org_1')).toBe(14);
+    // A second run never lowers a counter.
+    await start.up({ db: db(), signal: new AbortController().signal, logger });
+    expect(await store.next('tickets.number', 'org_1')).toBe(15);
+    expect(await store.next('tickets.number', 'org_2')).toBe(4);
+    expect(await store.next('tickets.number', 'org_3')).toBe(1);
+    // A global collection's counter has no tenant.
+    expect(await store.next('invoices.number')).toBe(1);
+
+    expect(
+      await db()
+        .collection<Counter>('_sequences')
+        .find()
+        .sort({ _id: 1 })
+        .toArray(),
+    ).toEqual([
+      { _id: '["invoices.number"]', value: 1 },
+      { _id: '["tickets.number","org_1"]', value: 15 },
+      { _id: '["tickets.number","org_2"]', value: 4 },
+      { _id: '["tickets.number","org_3"]', value: 1 },
+    ]);
+  });
+});

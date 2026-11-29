@@ -231,14 +231,14 @@ export function family<
       const action = actionOf(spec, token);
       // Create's function receives the parsed input, as the create body
       // will see it. The generated create's input schema is the collection's
-      // schema (operations() in collection.ts), for the generated create and
+      // clientInput (operations() in build.ts), for the generated create and
       // an override alike, so this parse and the body's come from one
       // schema; building the operations here would rebuild every schema on
       // every call.
       try {
         const data =
           action === 'create'
-            ? parse(spec.collection.schema, input)
+            ? parse(spec.collection.clientInput, input)
             : undefined;
         await ctx.access.scope(spec.collection, action, data);
       } catch (error) {

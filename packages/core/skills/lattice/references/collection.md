@@ -34,8 +34,11 @@ Lattice adds `id`, `createdAt` and `updatedAt` to every document, and the tenant
 
 ```ts
 // examples/crm/src/domain/collections/deals.ts
-  // The pipeline view: one organization's deals in a stage, newest first.
-  indexes: [{ fields: { organizationId: 1, stage: 1, createdAt: -1 } }],
+  indexes: [
+    // The pipeline view: one organization's deals in a stage, newest first.
+    { fields: { organizationId: 1, stage: 1, createdAt: -1 } },
+    { fields: { organizationId: 1, number: 1 }, unique: true },
+  ],
 ```
 
 ```ts
@@ -53,6 +56,21 @@ A hook normalizes what the store keeps:
   beforeChange: ({ data }) => ({ ...data, email: data.email.toLowerCase() }),
 });
 ```
+
+## Fields only the server writes
+
+`serverFields` lists them. They are not in create or update input, and one a client sends is dropped. Clients still read, filter and sort by them.
+
+```ts
+// examples/crm/src/domain/collections/deals.ts
+  // Set by create, delete and close. No client writes them.
+  serverFields: ['number', 'archived', 'closedAt'],
+```
+
+- A schema default, an override of create, `beforeChange` or a repo write sets one. A required one needs one of the first three when the collection exposes `create`.
+- A number that counts up in each tenant, such as a ticket's, is a server field set from `repos.<slug>.next('number', scope)`, with a unique index on the tenant field and the number. Read [override.md](override.md).
+- Every insert takes its number from `next`, in seeds, scripts and tests too. Never read the highest number and add one.
+- Adding a required server field to stored documents needs a migration that fills it. Until then, the generated update of such a document fails.
 
 ## Registering it
 
@@ -89,6 +107,9 @@ The same checks throw at runtime, with `Lattice:` and the same words:
 - `"closedAt" is a Date; store an ISO string (z.iso.datetime())`
 - `"<path>" has a transform; use a beforeChange hook`
 - `an index on "deals" names "stag", which is not a field`
+- `serverFields "numbr" is not a field of deals, or is named twice`
+- `deals exposes create, and nothing sets its server field "number"; override create, set it in beforeChange, or give it a default`, at `.collection()`
+- `deals.number is a server field, and its value is missing`, from a create or update. Nothing set it, or a stored document lacks it
 - `"router" is a ts-pf implementer key`, and `"deals" is already a collection`, at `.collection()`
 
 A catalog that lacks the collection fails `build()` to compile: `'~error'` reads `the events publisher does not take "notes.created"`.

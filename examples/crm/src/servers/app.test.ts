@@ -186,7 +186,6 @@ describe.each(backends)('on $name', (backend) => {
         companyId: 'c1',
         amount: 1000,
       });
-      const closedAt = '2026-11-25T00:00:00.000Z';
 
       const refusals = await Promise.all([
         asResult(
@@ -203,12 +202,9 @@ describe.each(backends)('on $name', (backend) => {
             companyId: 'c1',
             amount: 1,
             stage: 'lost',
-            closedAt,
           }),
         ),
         asResult(local.deals.update({ id: deal.id, stage: 'lost' })),
-        asResult(local.deals.update({ id: deal.id, closedAt })),
-        asResult(local.deals.update({ id: deal.id, closedAt: null })),
       ]);
 
       expect(
@@ -219,16 +215,54 @@ describe.each(backends)('on $name', (backend) => {
         ),
       ).toEqual([
         [{ path: ['stage'], message: 'Close a deal with deals.close' }],
-        [
-          { path: ['stage'], message: 'Close a deal with deals.close' },
-          { path: ['closedAt'], message: 'deals.close sets closedAt' },
-        ],
         [{ path: ['stage'], message: 'Close a deal with deals.close' }],
-        [{ path: ['closedAt'], message: 'deals.close sets closedAt' }],
-        [{ path: ['closedAt'], message: 'deals.close sets closedAt' }],
+        [{ path: ['stage'], message: 'Close a deal with deals.close' }],
       ]);
       expect((await repos.deals.find({}, unscoped)).docs).toEqual([deal]);
       expect(published(events)).toEqual(['dealsCreated']);
+    });
+
+    it('create and update drop the fields only the server writes', async () => {
+      const { local } = setup();
+      // None of these is in either input's type.
+      const server = {
+        number: 99,
+        archived: true,
+        closedAt: '2026-11-25T00:00:00.000Z',
+      };
+      const deal = await local.deals.create({
+        title: 'Big one',
+        companyId: 'c1',
+        amount: 1000,
+        ...server,
+      });
+      expect(deal).toMatchObject({ number: 1, archived: false });
+      expect(deal).not.toHaveProperty('closedAt');
+
+      const sent = { id: deal.id, title: 'Bigger one', ...server };
+      const updated = await local.deals.update(sent);
+      expect(updated).toMatchObject({
+        title: 'Bigger one',
+        number: 1,
+        archived: false,
+      });
+      expect(updated).not.toHaveProperty('closedAt');
+    });
+
+    it('numbers each organization’s deals from 1, at once too', async () => {
+      const { app, local } = setup();
+      const other = createLocalClient(app, {
+        context: {
+          actor: { userId: 'u9', organizationId: 'o9', role: 'manager' },
+          logger: new NoopLogger(),
+        },
+      });
+      const deal = { title: 'Big one', companyId: 'c1', amount: 1000 };
+      const ours = await Promise.all(
+        [1, 2, 3].map(() => local.deals.create(deal)),
+      );
+      expect(ours.map(({ number }) => number).sort()).toEqual([1, 2, 3]);
+      expect(await other.deals.create(deal)).toMatchObject({ number: 1 });
     });
 
     it('create and update still work through the overrides, for a member too', async () => {
@@ -352,7 +386,9 @@ describe.each(backends)('on $name', (backend) => {
         // Deals relates to contacts, so the framework needs them.
         .collection(Contacts, { access: open })
         .collection(Deals, {
-          access: open,
+          // Nothing numbers a deal here, so it has no create.
+          operations: ['delete'],
+          access: { read: () => true, delete: () => true },
           fields: { amount: { read: () => true } },
         })
         .build({
@@ -665,6 +701,7 @@ describe.each(backends)('on $name', (backend) => {
       });
       expectTypeOf(deal).toEqualTypeOf<{
         title: string;
+        number: number;
         companyId: string;
         // Maskable: a member does not receive it, so every client types it optional.
         amount?: number | undefined;
@@ -691,25 +728,28 @@ describe.each(backends)('on $name', (backend) => {
 
     it('the override and the method keep the generated slice’s types', () => {
       const { local } = setup();
-      const { app } = framework({
-        family: AppUseCase,
-      })
-        .collection(Companies, { access: open })
-        .collection(Contacts, { access: open })
-        .collection(Deals, {
-          access: open,
-          fields: { amount: { read: () => true } },
+      // Never called: Lattice refuses a create that nothing numbers.
+      const plain = () => {
+        const { app } = framework({
+          family: AppUseCase,
         })
-        .build({
-          store: new MemoryStore(),
-          events: new MemoryDomainEventPublisher(),
+          .collection(Companies, { access: open })
+          .collection(Contacts, { access: open })
+          .collection(Deals, {
+            access: open,
+            fields: { amount: { read: () => true } },
+          })
+          .build({
+            store: new MemoryStore(),
+            events: new MemoryDomainEventPublisher(),
+          });
+        return createLocalClient(app, {
+          context: { actor, logger: new NoopLogger() },
         });
-      const plain = createLocalClient(app, {
-        context: { actor, logger: new NoopLogger() },
-      });
+      };
       // The plain app declares no app errors, so compare inputs and outputs.
       type Rich = typeof local.deals;
-      type Plain = typeof plain.deals;
+      type Plain = ReturnType<typeof plain>['deals'];
       expectTypeOf<Parameters<Rich['delete']>[0]>().toEqualTypeOf<
         Parameters<Plain['delete']>[0]
       >();
@@ -728,9 +768,8 @@ describe.each(backends)('on $name', (backend) => {
       expectTypeOf<Parameters<Rich['find']>[0]>().toEqualTypeOf<
         Parameters<Plain['find']>[0]
       >();
-      // get is generic in its populate list; without one it is plain.
       expectTypeOf<Awaited<ReturnType<Rich['close']>>>().toEqualTypeOf<
-        Awaited<ReturnType<typeof plain.deals.get<readonly []>>>
+        Awaited<ReturnType<Plain['update']>>
       >();
     });
   });

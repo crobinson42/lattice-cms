@@ -215,6 +215,10 @@ export class MongoStore extends Adapter(CollectionStore) {
     return this.#operations().remove(collection, id, where);
   }
 
+  override async next(sequence: string, tenantId?: string): Promise<number> {
+    return this.#operations().next(sequence, tenantId);
+  }
+
   /**
    * Runs `work` in one transaction on a replica set or a mongos, with a view
    * of this store whose every call joins it. A standalone server has no
@@ -303,6 +307,10 @@ class TransactionStore extends Adapter(CollectionStore) {
     where?: AnyWhere,
   ): Promise<StoredDoc | null> {
     return this.operations.remove(collection, id, where);
+  }
+
+  override next(sequence: string, tenantId?: string): Promise<number> {
+    return this.operations.next(sequence, tenantId);
   }
 
   override transaction<T>(

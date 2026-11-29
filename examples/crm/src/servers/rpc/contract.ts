@@ -55,6 +55,7 @@ export const crm = framework({
     },
     methods: { close: CloseDeal },
     // A deal closes only through deals.close: create and update refuse to.
+    // Create also numbers the deal.
     overrides: { create: CreateDeal, update: UpdateDeal, delete: ArchiveDeal },
   })
   .collection(Activities, {
