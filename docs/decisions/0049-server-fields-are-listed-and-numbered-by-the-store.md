@@ -12,7 +12,7 @@ Extends [0036](0036-an-override-can-call-the-generated-operation.md) and [0019](
 ## Decision
 
 - `collection(slug, { serverFields: ['number'] })` names fields only the server writes. They are not in create or update input, and one a client sends is dropped. Output, `Where`, `Sort` and repo writes do not change.
-- A server field is set by its schema default (on the generated create and `Repo.insert`), an override of create, `beforeChange`, or a repo write. `.collection()` throws when it exposes create and nothing could set a required one.
+- A server field is set by its schema default (on the generated create, `Repo.insert`, and a generated update whose stored value is missing), an override of create, `beforeChange`, or a repo write. `Repo.update` does not parse, so it fills in no default. `.collection()` throws when it exposes create and nothing could set a required one.
 - An override gives values apart from the input: `generated.<slug>.create(ctx, input, { number })`. Create's access never sees them in that call. `beforeChange` sees those given.
 - With server fields, create checks the whole document after `beforeChange`, and takes only the server fields from that parse. A missing or invalid server field is a plain `Error`, since no client can fix it. Any other issue is `VALIDATION`.
 - `repos.tickets.next('number', scope)` returns 1, 2 and so on, for each tenant. `CollectionStore.next(sequence, tenantId?)` counts. In a transaction, a rollback gives the number back.

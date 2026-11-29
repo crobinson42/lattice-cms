@@ -73,7 +73,22 @@ Each step ends with its tests passing, an independent review, a changeset and a 
 
 ### 7. The outbox **Checkpoint**
 
-- [ ] Events are written to an outbox collection in the same store transaction as the write, and a relay in `@latticecms/store-mongo` publishes each one with a stable id. Record, and the delivery gap section of `architecture.md` changes.
+- [x] `build({ events: outbox(DomainEvents) })`, which is opt-in, stores each event in `_outbox` in the same store transaction as the write. `OutboxRelay` in `@latticecms/store-mongo` publishes each one at least once, with a stable id. Record: [0050](../decisions/0050-events-can-be-stored-in-an-outbox-with-the-write.md).
+- [x] `transaction`'s `work` receives `{ repos, generated, events }`, so a method's or an override's own events join the write.
+- [x] A slug may not start with `_`.
+
+### 7a. Driver errors carry no values
+
+Its own release, after step 7 and before step 8. It is breaking.
+
+- [ ] `MongoStore` throws errors that carry no stored or queried value, from `ensure()` too. Today the driver's error is rethrown, so its `message`, `stack` and `errorResponse` can quote a document or a query. They reach the spans and the error log. Reproduced for `ensure()` over duplicates (11000), `count` under `notablescan` (291), and an insert that a validator refuses (121). The last one has the value only in `errorResponse`.
+  - The error is a plain `Error` subclass, not a hexok catalog error: a catalog error is logged as a refusal, with no error line and no failed span. Its fixed message holds the operation, the collection, and the driver's error name and code, because `@hexok/logger` keeps only an error's name, message and stack. The code and labels are properties too. No new export without the maintainer's yes.
+  - Inside a transaction, the driver still sees its own error, and so its retry labels, also when `work` caught it and `Attempt` throws it again. The checks for 85, 86 and 11000 read the original.
+  - `ensure()` keeps its message for an index that differs, and drops only its `cause`.
+  - Test `cause`, `errorResponse`, a value that is only in `errorResponse`, a failed update with a guard, and on a replica set a write conflict that retries, a commit that fails and a timeout. Test that a store failure still gives an error line and failed spans.
+- [ ] The `CollectionStore` docs give stores written by hand the same rule.
+- [ ] `migrate()` is left out, because `up` is the app's code on the raw database. Its README section and the changeset say that a failed migration's error can quote data wherever the app prints it, such as `console.error` at startup.
+- [ ] The changeset gives the new error's name and code. Tell lattice-orchestrator when it is on npm.
 
 ### 8. Docs
 
@@ -90,8 +105,27 @@ Recorded, not scheduled:
 - An upsert on repos, if insert-then-update on `CONFLICT` proves awkward. Inside a MongoDB transaction, insert-then-update does not work: a duplicate key aborts the transaction.
 - A `prepare(data)` that parses, applies defaults and runs `beforeChange` without writing. Declined for now: seeding through the generated create covers StaffDuty. Reconsider when a second app needs a hooked document with no generated operation.
 
+- `MongoStore`'s `NotStarted`, `Starting` and `Stopped` are catalog errors. By reading, a use case that throws one is logged at `info` as a refusal, though it is a mistake in the app. Changing that changes a documented rule, so reproduce it before choosing.
+- Two outbox limits that review found, not fixed. An event within a few dozen bytes of 16 MB whose `publish` fails can stop all delivery, because its row has no room for `attempts` and `retryAt`. And `retryAt` uses the relay host's clock, so after a takeover by a host whose clock is behind, a retry can come late.
+
 ## Discoveries
 
+- A transaction must not commit what it cannot account for. A cascade that failed partway, caught by `work`, committed its writes without their events, with an outbox or a publisher. A lost answer to a MongoDB write, also caught, committed the write without its event. `Attempt` now rejects with the same error, so the driver retries: with a real lost answer, the second attempt committed both writes and both events. Any failed write cannot be the rule, because an app may catch a `NOT_FOUND`.
+- A repo call that `work` did not await could run in the driver's next attempt and commit there. Repo calls are now tracked too.
+- MongoDB can refuse calls that start a transaction together. `Promise.all` as the first statement failed 40 of 40 times, and the driver alone failed 19 of 20. After one awaited call, it worked 40 of 40 times. `MemoryStore` takes both.
+- The driver ran a migration's `up` again after its lease was lost: 12 of 12 times before the fix, 6 on the branch and 6 on main. Each run of the transaction now checks the lease first. The outbox's retried list shares a pass with the new rows, so with 8 due retries whose publish never settled, 350 new events took 34.5 s (one run). It is documented, not changed: see 0050.
+- Timers are late after a process is suspended, so a lease's timer cannot guard a write. A process suspended past its lease recorded a migration that another process was running, 3 of 3 times. Each write now checks the clocks first. A wall clock set back during an acquire or a renewal also let two holders work at once. The monotonic clock can stop while the host sleeps, so the lease takes the longer of the two.
+- A lease is released without waiting for a renewal in progress. Both match the token, so in either order no lease is left. Waiting would let a hung renewal hold up the run.
+- `_migrations` read from a secondary can be stale. With replication paused, 4 of 11 repeat runs ran `up` again, and none did with `primary`. A control with replication running reran `up` 11 of 11 times, which is unexplained, so these numbers do not give a rate.
+- The driver adds `wtimeout: 10000` to a commit that has a write concern.
+- `@hexok/queue-redis` sets `maxRetriesPerRequest: null`, so ioredis holds an `XADD` through a Redis outage, and `publish()` does not settle until Redis is back or the queue stops. Without a limit, one call would block the relay and its `stop()`. The relay gives `publish` 10 seconds. A call that ran over can still arrive, as a repeat with the same id.
+- With one list of due rows, about 120 rows that always fail are due first on every pass, and block every newer event. The relay reads rows that never failed and rows due for a retry as two lists. An `explain` on 2,000 rows showed that `{ retryAt, createdAt, position }` serves both, with no sort.
+- A relay that reads with `majority` must also delete with it. With `w: 1` on the app's client, the next passes still read the deleted rows: 30 events were published 420 times. The relay now sets its own write concern. On a one-node replica set on the maintainer's machine, such a delete took about 6 ms, and one with `w: 1` took 0.3 ms.
+- A lease's safety margin has to start when the request is sent, both for the first request and for each renewal. Counted from the response, a slow response let two holders work at once, and two `migrate()` calls ran the same `up` together. A response that comes too late is now released and not used, and the next renewal is timed from when the last one was sent.
+- A generated call that `work` did not await could commit its write without its event, with an outbox or a publisher. On a replica set, this happened in every run that gave the write 1 or 5 ms. A transaction now tracks each generated call. Testing this needs a store that answers late: a local MongoDB can finish the write before `work` ends.
+- MongoDB refuses a transaction's reads when the client's read preference is not `primary`. With an outbox, every generated write is in a transaction, so `MongoStore` now sets it.
+- A new group on `@hexok/queue-redis` starts at the earliest entry still in the stream, unless `startFrom` says otherwise. The crm's `MemoryQueue` delivers an entry only to groups that had already subscribed.
+- A test store that failed only `get` stopped failing a close once the close moved into a transaction, and the test got 404. It now fails `transaction`.
 - With `operations` left out, a built app's inferred type names `Action`, so an app that emits declarations did not build (TS2883) until core exported it. Core's own checks did not see it, and only the crm's `tsc -b` did. The crm's `type-check` skips declaration emit. A type that `.collection()` puts in its result must be exported, as `GroupableField` is.
 - The Mongo driver stores an `undefined` as `null`, nested ones too, and `MemoryStore` keeps it. A nested optional key stored that way fails the next generated update. Leaving the key out is not the fix: a required `z.unknown()` takes `undefined` and refuses a missing key, so review found documents that could be written and never updated. Do not use the driver's `ignoreUndefined` either: on a call with a filter, an undefined condition would match every document.
 - Parsing parsed data can change it, with `.overwrite()`. Review found that a parse inside `ctx.access.scope` let access approve a value that create did not store. Parse once, and give access the data that will be written.
