@@ -234,7 +234,8 @@ const writes: readonly string[] = ['create', 'update', 'delete'];
 /**
  * The access and tenant of one call, on `ctx.access`. Each access answer is
  * kept for the life of the context, so a guard and `execute` check once
- * between them. Create is never kept: its answer depends on `data`.
+ * between them. Create keeps only each collection's last answer, for
+ * equal `data`.
  */
 export class CallAccess {
   /** Answers by collection slug, then action. */

@@ -28,7 +28,11 @@ function groupable(schema: z.core.$ZodType): boolean {
   return groupableKinds.some((k) => k === kind);
 }
 
-/** A field a countBy can count by. */
+/**
+ * A field a countBy can count by. Forms that look cheaper to check cost the
+ * same or more: the cost is the typed client and MCP checking one more
+ * procedure.
+ */
 export type GroupableField<Doc> = {
   [K in Exclude<
     keyof Doc & string,

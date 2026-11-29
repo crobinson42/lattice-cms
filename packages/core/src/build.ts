@@ -817,8 +817,7 @@ type CreateBody<Col extends AnyCollection, Ctx> = (
 /**
  * The body of each operation the app overrides, by slug, and of each
  * overridden relation operation by relation name: what an override may
- * call. An operation that is not overridden is not here, so no override
- * reaches another operation's body.
+ * call. An operation that is not overridden is not here.
  *
  * The variances are stated, because measuring them instantiates every
  * operation's input and output for a marker `E`, which cost an app over a
@@ -1156,6 +1155,8 @@ export class Framework<
   collection<
     C extends AnyCollection,
     const R extends AccessReturns<R, C>,
+    // `access`'s keys. `R` is lost when an access function is a generic
+    // helper's call beside a method, so `AccessCheck` reads them from here.
     K extends PropertyKey,
     M extends {
       [N in keyof M]: MethodCheck<M[N], C, N, FamilyContext<Actor>>;

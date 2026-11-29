@@ -12,7 +12,7 @@
 //
 // It fails when, from N = 6 to N = 24:
 // - a read's cost grows by more than the ratio measured on 2026-11-25
-//   (5,639 / 3,565 = 1.58) plus 10%. A populated read costs about 90 more
+//   (5,639 / 3,565 = 1.58) plus 10%. A populated read costs about 115 more
 //   instantiations for every collection already in the app, through the
 //   entries map its types carry (see architecture.md, Known limits);
 // - a write's cost grows by more than 10%: writes do not depend on N.

@@ -342,7 +342,7 @@ export {
 - `operations: []` exposes only the methods. With no methods either, the collection has no slice. It is still registered.
 - `access` takes `read`, the listed `create`, `update` and `delete`, and the methods. Any other key is a compile error. `read` is always allowed: populating a ref to the collection uses it, and so does `ctx.access.scope(C, 'read')`.
 - An override of an operation that is left out is a compile error and a throw at `.collection()`. So is a name that is not a generated operation.
-- The rest is unchanged: repos, scopes, refs, population, `onDelete`, events, and methods. A cascade deletes a collection's rows whether or not it exposes `delete`. Method names still may not be any generated operation's name.
+- Repos, refs, population, `onDelete`, events and methods do not change, and neither does a `read` scope. With the default access, `ctx.access.scope()` for a `create`, `update` or `delete` that is left out is `FORBIDDEN`. In a method, use the scope of the method's own name. A cascade deletes a collection's rows whether or not it exposes `delete`. Method names still may not be any generated operation's name.
 - Keep the list's literal types. Inline, they are kept. Declare a shared list with `as const`:
 
   ```ts
