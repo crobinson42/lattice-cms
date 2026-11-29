@@ -1,8 +1,9 @@
 ---
-status: accepted
+status: superseded
 strength: default
 date: 2026-11-20
 revisit: Phase 4 starts, or a product needs versions earlier.
+superseded_by: 0052
 ---
 
 # 0015. Versions and drafts live in a separate collection

@@ -33,7 +33,7 @@ After two `REVISE` rounds on the same point, stop and bring it to Cory with both
 
 - A `BLOCKED` report that names a decision is normal. Weigh it on the merits. If the record is a `default` and the engineer's evidence holds, write a `proposed` record that supersedes it and take it to Cory. If it is a `lock`, take it to Cory.
 - Never tell the engineer to work around a decision. Either the decision stands and the task changes, or the decision changes.
-- Before 1.0, prefer the refactor ([0017](../decisions/0017-breaking-changes-are-free-before-1-0.md)). If a review finds a workaround, the fix is the refactor, even when it touches accepted code from an earlier step.
+- Before 1.0, prefer the refactor ([0039](../decisions/0039-before-1-0-a-breaking-change-is-a-minor-release-with-a-migration.md)). If a review finds a workaround, the fix is the refactor, even when it touches accepted code from an earlier step.
 - Push back on Cory too, when the records or the code say he is about to make something harder than it needs to be. Give the reason, then do what he decides.
 
 ## Messages

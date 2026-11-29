@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 strength: default
 date: 2026-11-28
 revisit: An app needs a relation's `list` without `get`, or its `set` without `update`. Or an app needs an operation on one surface, such as `/rpc`, and off another.
@@ -7,11 +7,13 @@ revisit: An app needs a relation's `list` without `get`, or its `set` without `u
 
 # 0048. A collection lists the generated operations it exposes
 
+Extends [0021](0021-access-attaches-at-composition.md), [0026](0026-totals-come-from-a-count-procedure.md), [0028](0028-relations-delete-in-a-store-transaction-as-system-work.md) and [0046](0046-a-grouped-count-is-its-own-operation.md). Their generated operations exist only where a collection exposes them, and `access` takes only the listed writes.
+
 ## Decision
 
 `.collection(C, { access, operations })` exposes only the listed generated operations: all seven when left out, none when empty. One left out is not in the contract or `useCases`, so a call to it is the same as a call to an unknown procedure. A collection that exposes nothing has no slice, and stays registered. A relation's `list` is exposed with `get`, and its `set` with `update`. `access` takes the listed writes, the methods, and always `read` ([0021](0021-access-attaches-at-composition.md)). Overriding an operation that is left out is a compile error and a throw.
 
-Repos, scopes, refs, population, `onDelete`, events and methods do not depend on the list.
+Repos, refs, population, `onDelete`, events and methods do not depend on the list, and neither does a `read` scope. With the default access, `ctx.access.scope()` for a write left out is `FORBIDDEN`, because `access` cannot name it. A method takes the scope of its own name.
 
 ## Why
 

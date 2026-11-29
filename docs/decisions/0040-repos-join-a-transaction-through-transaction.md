@@ -1,8 +1,9 @@
 ---
-status: proposed
+status: superseded
 strength: default
 date: 2026-11-27
 revisit: A collection lives in a different store from another that one transaction writes, the outbox replaces held events, or apps compose use cases that each open a transaction.
+superseded_by: 0050
 ---
 
 # 0040. Repos join a transaction through `transaction`, beside `repos`

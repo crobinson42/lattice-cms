@@ -8,7 +8,7 @@ Lattice CMS is a TypeScript framework for internal tools, CRMs, admin panels and
 | --- | --- | --- |
 | The current design | [`docs/architecture.md`](docs/architecture.md) | Edited in place, in the same PR as the code. It states what is true now: no history |
 | Why a choice was made | [`docs/decisions/README.md`](docs/decisions/README.md), then only the records that bear on your task | A new record supersedes an old one. Accepted records are never rewritten |
-| What to do now | The current phase plan in `docs/plans/`: [`phase-4.md`](docs/plans/phase-4.md) | Ticked as you go. Deleted when the phase exits |
+| What to do now | The current phase plan in `docs/plans/`, when one is active. None is: Phase 4 is done, and no later phase is planned. What is open is under "Known limits" and "Not scheduled" in `docs/architecture.md` | Ticked as you go. Deleted when the phase exits |
 | What a package does | Its `README.md` | Edited in place |
 | History | `git log` | Never loaded by default |
 
@@ -28,7 +28,7 @@ A decision record is the current best answer and its reason. It is not a law.
 
 ## Before 1.0, refactor instead of working around
 
-Nothing is published and nothing depends on Lattice ([0017](docs/decisions/0017-breaking-changes-are-free-before-1-0.md)). When the right fix changes a public type, an API, a test or a decision, make that change. Do not add a shim, an adapter, a compatibility flag, an optional parameter or a second code path to avoid touching existing code. A fix that seems to need a workaround is a sign the design needs another look: use plan mode, think it through, and propose the change.
+Apps depend on published releases, but breaking changes are still allowed ([0039](docs/decisions/0039-before-1-0-a-breaking-change-is-a-minor-release-with-a-migration.md)). Ship one as a minor release. Its changeset starts with **Breaking** and says how to migrate. When the right fix changes a public type, an API, a test or a decision, make that change. Do not add a shim, an adapter, a compatibility flag, an optional parameter or a second code path to avoid touching existing code. A fix that seems to need a workaround is a sign the design needs another look: use plan mode, think it through, and propose the change.
 
 ## Ask before you build
 
