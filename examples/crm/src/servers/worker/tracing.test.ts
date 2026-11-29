@@ -13,8 +13,8 @@ import { MongoClient } from 'mongodb';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { Deals } from '../../domain/collections/deals.js';
 import { DealClosedEvent } from '../../domain/events/deal-closed.js';
+import { publishTo } from '../../infra/events/domain-event-queue.js';
 import { MemoryDomainEventPublisher } from '../../infra/events/memory-domain-events.js';
-import { QueueDomainEventPublisher } from '../../infra/events/queue-domain-events.js';
 import { ConfigWebhookEndpoints } from '../../infra/webhooks/config-endpoints.js';
 import { MemoryQueue } from '../../test/memory-queue.js';
 import { createApp } from '../app.js';
@@ -90,14 +90,18 @@ describe('a handled event, traced, on MongoStore', () => {
       );
       exporter.reset();
 
-      await new QueueDomainEventPublisher({ queue: domainQueue }).publish(
-        new DealClosedEvent({
-          dealId: deal.id,
-          outcome: 'won',
-          actorId: 'u1',
-          tenantId: 'org-a',
-        }),
-      );
+      const event = new DealClosedEvent({
+        dealId: deal.id,
+        outcome: 'won',
+        actorId: 'u1',
+        tenantId: 'org-a',
+      });
+      await publishTo(domainQueue)({
+        id: 'evt-1',
+        token: event.token,
+        payload: event.payload,
+        createdAt: new Date().toISOString(),
+      });
       await domainQueue.idle();
 
       const spans = exporter.getFinishedSpans();
@@ -119,6 +123,7 @@ describe('a handled event, traced, on MongoStore', () => {
           'messaging.destination.name': 'deal.closed',
           'hexok.queue.deliveries': 1,
           'hexok.queue.outcome': 'ok',
+          'crm.event.id': 'evt-1',
         });
         expect(
           spans

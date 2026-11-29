@@ -4,7 +4,7 @@ A CRM on Lattice, for the people who sell: companies, contacts, deals on a pipel
 
 ## Run it
 
-It runs as two processes, the HTTP server and the worker, on MongoDB (a replica set, for transactions) and Redis (sessions and the event queues). You need Node 24 and Docker. Once, from the repository root, `npm install` and `npm run build`: the crm runs on the built packages. Then, in `examples/crm`:
+It runs as two processes, the HTTP server and the worker, on MongoDB (a replica set, for transactions) and Redis (sessions, and the worker's queues). You need Node 24 and Docker. Once, from the repository root, `npm install` and `npm run build`: the crm runs on the built packages. Then, in `examples/crm`:
 
 ```bash
 cp .env.example .env    # once: local settings, gitignored
@@ -33,7 +33,7 @@ Every script loads `.env` when it exists. [`.env.example`](.env.example) has eve
 | Variable | Meaning |
 | --- | --- |
 | `MONGODB_URL`, `MONGODB_DATABASE` | The store. The database defaults to `crm`. |
-| `REDIS_URL` | The session store, and the domain event, webhook and integration queues. |
+| `REDIS_URL` | The HTTP server's sessions, and the worker's domain event, webhook and integration queues. |
 | `AUTH_TOKEN_SECRETS`, `AUTH_TOKEN_ISSUER`, `AUTH_TOKEN_AUDIENCE` | The session token's signing secrets, newest first, and its claims. Required. |
 | `AUTH_SESSION_IDLE_SECONDS`, `AUTH_SESSION_ABSOLUTE_SECONDS` | Session lifetimes. Default 30 minutes idle, 8 hours absolute. |
 | `CRM_SUPPORT_USER_IDS` | User ids that act as support, comma separated. |
@@ -51,7 +51,7 @@ The crm is the layout `@latticecms/cli` defaults to: its `package.json` sets `"l
 | --- | --- |
 | [`src/domain`](src/domain) | The collections ([`collections/`](src/domain/collections)), the parent refs activities and tasks share ([`parents.ts`](src/domain/parents.ts)), the domain's errors and events |
 | [`src/app`](src/app) | Use cases beyond the generated ones ([`use-cases/`](src/app/use-cases): closing a deal, logging an activity, login), their ports, and the worker's event handlers |
-| [`src/infra`](src/infra) | Adapters: the Mongo store, sessions and password hashes, the event publishers, webhook endpoints, migrations, and the demo seed |
+| [`src/infra`](src/infra) | Adapters: the Mongo store, sessions and password hashes, the domain event queue's messages and the event publishers, webhook endpoints, migrations, and the demo seed |
 | [`src/servers`](src/servers) | The contract ([`rpc/contract.ts`](src/servers/rpc/contract.ts)), the app's wiring ([`app.ts`](src/servers/app.ts)), the HTTP edge, MCP, the `/auth` router, the worker, and the scripts behind `npm run` |
 | [`src/web`](src/web) | The React page: the app, and the admin at `/admin`. See [The web app](#the-web-app) |
 | [`src/integration`](src/integration) | The integration contract other products subscribe to |
@@ -157,23 +157,29 @@ The server serves `index.html` for every GET that is not an API path, so a reloa
 ## Events and the worker
 
 ```
-HTTP process                 Redis                         worker process
-deals.close ──publish──▶  crm:domain: deal.closed  ──┬▶  process deal.closed (crm:deals.send-closed-webhook)
-                                                      │    │  reads the deal inside the event's organization
-                                                      │    ▼
-                          crm:webhooks: webhooks   ◀──┼── @hexok/webhooks sender ──POST──▶ the organization's endpoints
-                                                      │
-                                                      └▶  process deal.closed (crm:deals.publish-closed)
+HTTP process                 MongoDB                       worker process
+deals.close ──one write──▶  deals, _outbox  ───────────▶  OutboxRelay
+                                                           │
+                             Redis                         │
+                          crm:domain: deal.closed  ◀──publish
+                                    │
+                                    └────────────────┬▶  process deal.closed (crm:deals.send-closed-webhook)
+                                                     │     │  reads the deal inside the event's organization
+                                                     │     ▼
+                          crm:webhooks: webhooks   ◀─┼─── @hexok/webhooks sender ──POST──▶ the organization's endpoints
+                                                     │
+                                                     └▶  process deal.closed (crm:deals.publish-closed)
                                                            │  reads the deal inside the event's organization
                                                            ▼
                           integration: crm.deals   ◀──── IntegrationPublisher(CrmDeals) ──▶ the company's other products
 ```
 
-- The HTTP process publishes every domain event to the queue, on a topic named by its token: Lattice's `deals.created` and the rest, and `deal.closed` from `deals.close`. It only publishes.
-- The worker subscribes each handler in its own consumer group, `crm:<handler token>`, so each handler gets every event. A handler that throws is retried, up to 10 deliveries, then given up. A payload the event schema rejects is logged and dropped.
+- The HTTP process stores every domain event in the outbox, in the write's own transaction: Lattice's `deals.created` and the rest, and `deal.closed` from `deals.close`. It uses Redis only for sessions, so a write does not wait for the queue.
+- The worker runs the [relay](../../packages/store-mongo/README.md#the-outbox-relay). It publishes each stored event to the queue as `{ id, payload }`, on a topic named by its token. While the queue is down, events stay in MongoDB. The relay starts after the handlers have subscribed.
+- The worker subscribes each handler in its own consumer group, `crm:<handler token>`, so each handler gets every event. A handler that throws is retried, up to 10 deliveries, then given up. A message that is not `{ id, payload }`, or a payload the event schema rejects, is logged and dropped. A handler can get an event more than once, so both send a stable id, `deal.closed:<deal id>`.
 - Handlers are system code: they read and write through repos with `tenancy.scope(C, event.tenantId)`, never an actor's access. `deal.closed` carries `tenantId` for that.
-- `SIGINT` and `SIGTERM` stop the worker taking events, wait for the handlers in flight, stop the webhook sender, then close the queues and the store.
-- Each handled event is one OpenTelemetry consumer span per handler, `process deal.closed`, and the handler's store calls are its children.
+- `SIGINT` and `SIGTERM` stop the relay, then stop the worker taking events, wait for the handlers in flight, stop the webhook sender, then close the queues and the store.
+- Each handled event is one OpenTelemetry consumer span per handler, `process deal.closed`, and the handler's store calls are its children. `crm.event.id` is the event's outbox id, the same on each delivery.
 
 ### The integration contract
 
@@ -245,7 +251,7 @@ curl -s localhost:3000/rpc/deals/find "${H[@]}" -d '{"input":{"populate":["compa
 curl -s localhost:3000/openapi.json -H "authorization: Bearer $TOKEN"
 ```
 
-Each answer is `{ "ok": true, "output": … }` or `{ "ok": false, "error": { "code", "message" } }`. A closed deal no longer changes: `deals/update` answers it `NOT_FOUND`, as it does an archived deal, and a second `deals/close` is `AlreadyClosed`. Closing the deal publishes `deal.closed`: the worker publishes it on `integration:crm.deals`, which `docker compose exec redis redis-cli XRANGE integration:crm.deals - +` shows, and sends a webhook to any endpoint `CRM_WEBHOOK_ENDPOINTS` lists for that organization's id.
+Each answer is `{ "ok": true, "output": … }` or `{ "ok": false, "error": { "code", "message" } }`. A closed deal no longer changes: `deals/update` answers it `NOT_FOUND`, as it does an archived deal, and a second `deals/close` is `AlreadyClosed`. Closing the deal stores `deal.closed`, and the worker's relay publishes it to its handlers. One publishes it on `integration:crm.deals`, which `docker compose exec redis redis-cli XRANGE integration:crm.deals - +` shows, and the other sends a webhook to any endpoint `CRM_WEBHOOK_ENDPOINTS` lists for that organization's id.
 
 To add a user by hand, `npm run dev:user -- <userId> <name> <email> <password> <organization> [member|manager]` sets a user's password (12 characters or more), creates the organization with that name if there is none, adds the membership under that name with that role (default `member`), and prints a token. An existing membership keeps its name and role. `npm run dev:session -- <userId> <name> <organization> [member|manager]` prints a token without a password. An organization's id is a UUID; `POST /auth/organizations` gives it. Both are for local development. There is no signup and no password reset.
 
@@ -338,7 +344,7 @@ An activity records what happened: a note, call, email or meeting on a company, 
 
 ## Tests
 
-`npm test -w @latticecms/example-crm` runs every test on `MemoryStore` and on MongoDB, through mongodb-memory-server. Sessions run in memory with real signed tokens, and the queues on `MemoryQueue` ([`src/test/memory-queue.ts`](src/test/memory-queue.ts)), an adapter of the `@hexok/queue` port with the delivery rules of RedisQueue, so Redis is not needed. Webhooks go to a real HTTP server on this machine. MCP tests connect the MCP SDK's own client to `/mcp`.
+`npm test -w @latticecms/example-crm` runs every test on `MemoryStore` and on MongoDB, through mongodb-memory-server. Sessions run in memory with real signed tokens, and the queues on `MemoryQueue` ([`src/test/memory-queue.ts`](src/test/memory-queue.ts)), an adapter of the `@hexok/queue` port with the delivery rules of RedisQueue, so Redis is not needed. The tests that go from a request through the outbox and the relay to the handlers run on MongoDB only: the relay needs a `MongoStore`. Webhooks go to a real HTTP server on this machine. MCP tests connect the MCP SDK's own client to `/mcp`.
 
 The browser tests run the built page in headless Chromium, through Playwright, against the HTTP server on a port and MongoDB. Install Chromium once with `npx playwright install chromium`. They read `dist/web`, so `npx turbo run test` builds the crm first. Tests that start a server run after the rest and one file at a time ([`vitest.config.ts`](vitest.config.ts)): each start builds every index, and mongod builds only a few at once.
 

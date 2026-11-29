@@ -8,9 +8,9 @@ import { testSessions, testToken } from '../../test/sessions.js';
 import { backends, storeOf } from '../../test/stores.js';
 import { Deals } from '../rpc/contract.js';
 
-/** A store that is down: every read fails. */
+/** A store that fails when a use case writes. */
 class DownStore extends MemoryStore {
-  override async get(): Promise<never> {
+  override async transaction(): Promise<never> {
     throw new Error('store down');
   }
 }

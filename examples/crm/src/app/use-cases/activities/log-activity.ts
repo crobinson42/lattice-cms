@@ -1,10 +1,9 @@
-import type { Doc, Repo } from '@latticecms/core';
+import type { Doc, Repo, Transaction } from '@latticecms/core';
 import type { z } from 'zod';
 import {
   Activities,
   activityFields,
 } from '../../../domain/collections/activities.js';
-import type { DomainEventPublisher } from '../../ports/events/domain-event-publisher.js';
 import { type AppCtx, AppUseCase } from '../context.js';
 
 /**
@@ -23,8 +22,11 @@ export class LogActivity extends AppUseCase('activities.log', {
 }) {
   constructor(
     private readonly deps: {
-      activities: Repo<typeof Activities>;
-      events: DomainEventPublisher;
+      transaction: Transaction<
+        { activities: Repo<typeof Activities> },
+        Record<never, never>,
+        InstanceType<typeof Activities.events.created>
+      >;
     },
   ) {
     super();
@@ -37,19 +39,18 @@ export class LogActivity extends AppUseCase('activities.log', {
     const scope = await ctx.access.scope(Activities, 'log');
     // The actor's id last, so nothing in the input can replace it.
     const authorId = AppUseCase.actorId(ctx.actor);
-    const activity = await this.deps.activities.insert(
-      { ...input, authorId },
-      scope,
-    );
-    // What the generated create publishes, so the catalog and the worker
-    // see a logged activity like any created document.
-    await this.deps.events.publish(
-      new Activities.events.created({
-        doc: activity,
-        actorId: authorId,
-        tenantId: activity.organizationId,
-      }),
-    );
-    return activity;
+    return this.deps.transaction(async ({ repos: { activities }, events }) => {
+      const activity = await activities.insert({ ...input, authorId }, scope);
+      // What the generated create publishes, so the catalog and the worker
+      // see a logged activity like any created document.
+      await events.publish(
+        new Activities.events.created({
+          doc: activity,
+          actorId: authorId,
+          tenantId: activity.organizationId,
+        }),
+      );
+      return activity;
+    });
   }
 }

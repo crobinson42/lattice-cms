@@ -1,5 +1,7 @@
 import { ConsoleLogger } from '@hexok/logger';
 import { RedisQueue } from '@hexok/queue-redis';
+import { OutboxRelay } from '@latticecms/store-mongo';
+import { publishTo } from '../../infra/events/domain-event-queue.js';
 import { mongoStore } from '../../infra/store.js';
 import {
   ConfigWebhookEndpoints,
@@ -12,7 +14,7 @@ const redis = process.env.REDIS_URL;
 if (redis === undefined) throw new Error('Set REDIS_URL');
 
 const store = mongoStore(process.env);
-// The queue the HTTP process publishes domain events to.
+// The queue the relay sends domain events to, and the handlers read.
 const domainQueue = new RedisQueue({
   redis,
   keyPrefix: 'crm:domain:',
@@ -55,11 +57,19 @@ const worker = await startWorker({
   logger,
   webhooks: { httpsOnly: !allowPrivate, allowPrivate },
 });
+// Last, so each handler is already reading when an event is published.
+const relay = new OutboxRelay({
+  store,
+  publish: publishTo(domainQueue),
+  logger: logger.child({ component: 'outbox' }),
+});
+await relay.start();
 
-// Stop taking events, let those in flight finish, then close the queues
-// and the store.
+// Stop sending events, then taking them, let those in flight finish, then
+// close the queues and the store.
 async function shutdown(signal: string): Promise<void> {
   logger.info('worker stopping', { signal });
+  await relay.stop();
   await worker.stop();
   await domainQueue.stop();
   await webhooksQueue.stop();

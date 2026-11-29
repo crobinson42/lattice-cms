@@ -38,7 +38,7 @@ export class CreateDeal extends AppUseCase('deals.create', {
     // A direct call's input is raw. Access and create get the same data.
     const data = Deals.clientInput.parse(input);
     const scope = await ctx.access.scope(Deals, 'create', data);
-    return this.deps.transaction(async ({ deals }, generated) => {
+    return this.deps.transaction(async ({ repos: { deals }, generated }) => {
       const number = await deals.next('number', scope);
       return generated.deals.create(ctx, data, { number });
     });

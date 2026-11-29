@@ -1,19 +1,34 @@
 import { createServer, type IncomingHttpHeaders } from 'node:http';
 import { MemoryLogger } from '@hexok/logger';
 import { generateSecret, verify } from '@hexok/webhooks';
-import { type CollectionStore, MemoryStore, tenancy } from '@latticecms/core';
-import type { AnyWhere, StoredDoc } from '@latticecms/core/store';
-import { afterEach, describe, expect, it } from 'vitest';
+import {
+  type CollectionStore,
+  MemoryStore,
+  outbox,
+  tenancy,
+} from '@latticecms/core';
+import {
+  type AnyWhere,
+  outboxCollection,
+  type StoredDoc,
+} from '@latticecms/core/store';
+import { OutboxRelay } from '@latticecms/store-mongo';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { z } from 'zod';
 import { dealClosedV1 } from '../../app/event-handlers/deal-closed-integration.js';
 import { dealClosedWebhook } from '../../app/event-handlers/deal-closed-webhook.js';
 import { Deals } from '../../domain/collections/deals.js';
 import { DealClosedEvent } from '../../domain/events/deal-closed.js';
+import { DomainEvents } from '../../domain/events/domain-events.js';
+import {
+  publishTo,
+  type QueuedEvent,
+} from '../../infra/events/domain-event-queue.js';
 import { MemoryDomainEventPublisher } from '../../infra/events/memory-domain-events.js';
-import { QueueDomainEventPublisher } from '../../infra/events/queue-domain-events.js';
 import { ConfigWebhookEndpoints } from '../../infra/webhooks/config-endpoints.js';
 import { httpSetup, rpcRequest } from '../../test/http.js';
 import { MemoryQueue } from '../../test/memory-queue.js';
-import { backends, storeOf } from '../../test/stores.js';
+import { backends, mongo, storeOf } from '../../test/stores.js';
 import { createApp } from '../app.js';
 import { startWorker } from './worker.js';
 
@@ -57,10 +72,10 @@ async function endpoint(statuses: number[] = []) {
   return { url: `http://127.0.0.1:${address.port}/hook`, received };
 }
 
-/** Waits for `ready`, or fails after two seconds. */
-async function until(ready: () => boolean): Promise<void> {
+/** Waits for `ready`, or fails after `ms`. */
+async function until(ready: () => boolean, ms = 2000): Promise<void> {
   for (let waited = 0; !ready(); waited += 10) {
-    if (waited > 2000) throw new Error('timed out');
+    if (waited > ms) throw new Error('timed out');
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
@@ -81,11 +96,12 @@ async function worker(
   options: {
     readonly statuses?: number[];
     readonly maxDeliveries?: number;
+    readonly domainQueue?: MemoryQueue;
   } = {},
 ) {
   const target = await endpoint(options.statuses);
   const secret = generateSecret();
-  const domainQueue = new MemoryQueue();
+  const domainQueue = options.domainQueue ?? new MemoryQueue();
   const webhooksQueue = new MemoryQueue();
   const integrationQueue = new MemoryQueue();
   const logger = new MemoryLogger();
@@ -134,14 +150,22 @@ async function worker(
   };
 }
 
-/** Publishes `DealClosed` as deals.close does, to the worker's queue. */
+/** Publishes `DealClosed` as the outbox relay does, to the worker's queue. */
 function publishClosed(
   queue: MemoryQueue,
   payload: { readonly dealId: string; readonly tenantId: string },
 ) {
-  return new QueueDomainEventPublisher({ queue }).publish(
-    new DealClosedEvent({ ...payload, outcome: 'won', actorId: 'u1' }),
-  );
+  const event = new DealClosedEvent({
+    ...payload,
+    outcome: 'won',
+    actorId: 'u1',
+  });
+  return publishTo(queue)({
+    id: `evt-${payload.dealId}`,
+    token: event.token,
+    payload: event.payload,
+    createdAt: new Date().toISOString(),
+  });
 }
 
 /** A closed deal of `organizationId`, written as trusted code does. */
@@ -163,14 +187,40 @@ async function closedDeal(store: CollectionStore, organizationId: string) {
   return deal;
 }
 
-describe.each(backends)('the worker on $name', (backend) => {
-  const store = storeOf(backend);
+/** A queue that can be down, as Redis can. */
+class FlakyQueue extends MemoryQueue {
+  down = false;
+  /** How many publishes it refused. */
+  refused = 0;
 
-  it('sends a deal closed over HTTP to the organization’s endpoint, signed, with only its public fields', async () => {
-    const w = await worker(store());
-    const http = httpSetup(store(), {
-      events: new QueueDomainEventPublisher({ queue: w.domainQueue }),
+  override async publish(
+    ...args: Parameters<MemoryQueue['publish']>
+  ): Promise<string> {
+    if (this.down) {
+      this.refused += 1;
+      throw new Error('queue down');
+    }
+    return super.publish(...args);
+  }
+}
+
+describe('a deal closed over HTTP, on MongoStore', () => {
+  const store = storeOf(mongo);
+
+  /** Both processes: the worker and its relay, and ann of org-a over HTTP. */
+  async function processes() {
+    const domainQueue = new FlakyQueue();
+    const w = await worker(store(), { domainQueue });
+    const http = httpSetup(store(), { events: outbox(DomainEvents) });
+    await http.ensure();
+    const relay = new OutboxRelay({
+      store: store(),
+      publish: publishTo(domainQueue),
+      logger: w.logger,
+      pollMs: 20,
     });
+    await relay.start();
+    cleanups.push(() => relay.stop());
     await http.member('ann', 'org-a');
     const token = await http.signIn('ann');
     // A fraction: a UUID or hex id never holds a ".", so no id can match it.
@@ -178,15 +228,91 @@ describe.each(backends)('the worker on $name', (backend) => {
       { title: 'Big one', number: 1, companyId: 'c1', amount: 4242.5 },
       tenancy.scope(Deals, 'org-a'),
     );
+    const close = () =>
+      http.fetch(
+        rpcRequest(
+          'deals/close',
+          { id: deal.id, outcome: 'won' },
+          { token, org: 'org-a' },
+        ),
+      );
+    /** The close events the queue took. */
+    const queued = () =>
+      domainQueue.published.filter((entry) => entry.topic === 'deal.closed');
+    /** The events the outbox holds. */
+    const stored = async () => {
+      const page = await store().find({
+        collection: outboxCollection,
+        sort: [],
+        optional: [],
+        limit: 10,
+      });
+      return page.docs;
+    };
+    return { ...w, domainQueue, deal, close, queued, stored };
+  }
 
-    const response = await http.fetch(
-      rpcRequest(
-        'deals/close',
-        { id: deal.id, outcome: 'won' },
-        { token, org: 'org-a' },
-      ),
+  it('reaches both handlers through the outbox, once, and a refused close stores no event', async () => {
+    const { deal, close, queued, stored, ...w } = await processes();
+    expect((await close()).status).toBe(200);
+    // AlreadyClosed.
+    expect((await close()).status).not.toBe(200);
+    await until(
+      () => w.received.length === 1 && w.integrationQueue.published.length > 0,
     );
-    expect(response.status).toBe(200);
+
+    // Each row is deleted once it is published.
+    await vi.waitFor(async () => expect(await stored()).toEqual([]));
+    expect(queued()).toEqual([
+      {
+        topic: 'deal.closed',
+        payload: {
+          id: expect.any(String),
+          // The domain event on the queue carries its organization.
+          payload: {
+            dealId: deal.id,
+            outcome: 'won',
+            actorId: 'ann',
+            tenantId: 'org-a',
+          },
+        } satisfies z.input<typeof QueuedEvent>,
+      },
+    ]);
+    expect(w.integrationQueue.published).toEqual([
+      expect.objectContaining({
+        payload: expect.objectContaining({ id: `deal.closed:${deal.id}` }),
+      }),
+    ]);
+  });
+
+  it('succeeds while the queue is down, and its event arrives once the queue is back', async () => {
+    const { deal, close, queued, stored, domainQueue, ...w } =
+      await processes();
+    domainQueue.down = true;
+
+    expect((await close()).status).toBe(200);
+    await until(() => domainQueue.refused > 0);
+    expect(w.received).toEqual([]);
+    const held = await stored();
+    expect(held).toHaveLength(1);
+
+    domainQueue.down = false;
+    await until(() => w.received.length === 1, 10_000);
+    // The same event, with the id it was stored with.
+    expect(queued()).toEqual([
+      {
+        topic: 'deal.closed',
+        payload: {
+          id: held[0]?.id,
+          payload: expect.objectContaining({ dealId: deal.id }),
+        },
+      },
+    ]);
+  }, 20_000);
+
+  it('sends its webhook signed, with only its public fields', async () => {
+    const { deal, close, ...w } = await processes();
+    expect((await close()).status).toBe(200);
     await until(() => w.received.length === 1);
 
     const [request] = w.received;
@@ -214,19 +340,11 @@ describe.each(backends)('the worker on $name', (backend) => {
         body: request.body,
       }),
     ).toBe(true);
-    // The domain event on the queue carries its organization.
-    expect(
-      w.domainQueue.published.find((entry) => entry.topic === 'deal.closed'),
-    ).toEqual({
-      topic: 'deal.closed',
-      payload: {
-        dealId: deal.id,
-        outcome: 'won',
-        actorId: 'ann',
-        tenantId: 'org-a',
-      },
-    });
   });
+});
+
+describe.each(backends)('the worker on $name', (backend) => {
+  const store = storeOf(backend);
 
   it('publishes deal.closed v1 on crm.deals, mapped from the deal, in a CloudEvents envelope', async () => {
     const w = await worker(store());
@@ -382,6 +500,27 @@ class HeldStore extends MemoryStore {
 }
 
 describe('the worker’s delivery rules', () => {
+  it('drops, and logs, a message that is no queued event, and a payload its event refuses', async () => {
+    const w = await worker(new MemoryStore());
+
+    await w.domainQueue.publish('deal.closed', { dealId: 'd1' });
+    await w.domainQueue.publish('deal.closed', { id: 'evt-1', payload: {} });
+    await w.domainQueue.idle();
+
+    expect(w.domainQueue.gaveUp).toEqual([]);
+    const dropped = w.logger.records
+      .filter((record) => record.message === 'event dropped')
+      .map((record) => record.fields);
+    // Once for each handler's group.
+    expect(dropped).toHaveLength(4);
+    expect(dropped.filter((fields) => fields.code === 'ENVELOPE')).toHaveLength(
+      2,
+    );
+    expect(dropped.filter((fields) => fields.eventId === 'evt-1')).toHaveLength(
+      2,
+    );
+  });
+
   it('retries a failing handler, and gives up at maxDeliveries', async () => {
     const store = new DownStore();
     const w = await worker(store, { maxDeliveries: 3 });
@@ -398,7 +537,7 @@ describe('the worker’s delivery rules', () => {
         (group) => ({
           topic: 'deal.closed',
           group,
-          payload: expect.objectContaining({ dealId: 'd1' }),
+          payload: expect.objectContaining({ id: 'evt-d1' }),
         }),
       ),
     );

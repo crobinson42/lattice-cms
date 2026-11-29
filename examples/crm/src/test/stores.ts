@@ -4,10 +4,13 @@ import { MongoClient } from 'mongodb';
 import { afterEach, beforeEach, inject } from 'vitest';
 
 /** A store opened for one test, and how to close it. */
-type Opened = { readonly store: CollectionStore; close(): Promise<void> };
+type Opened<S> = { readonly store: S; close(): Promise<void> };
 
 /** A store the app's tests run on. */
-export type Backend = { readonly name: string; open(): Promise<Opened> };
+export type Backend<S extends CollectionStore = CollectionStore> = {
+  readonly name: string;
+  open(): Promise<Opened<S>>;
+};
 
 const memory: Backend = {
   name: 'MemoryStore',
@@ -18,8 +21,8 @@ const memory: Backend = {
   },
 };
 
-// A database per test on the run's replica set, dropped after it.
-const mongo: Backend = {
+/** MongoDB: a database per test on the run's replica set, dropped after it. */
+export const mongo: Backend<MongoStore> = {
   name: 'MongoStore',
   async open() {
     const url = inject('mongoUrl');
@@ -45,8 +48,10 @@ export const backends: readonly Backend[] = [memory, mongo];
  * The store of the running test: `backend` opens a fresh one before each
  * test and closes it after. Call it inside a describe.
  */
-export function storeOf(backend: Backend): () => CollectionStore {
-  let opened: Opened | undefined;
+export function storeOf<S extends CollectionStore>(
+  backend: Backend<S>,
+): () => S {
+  let opened: Opened<S> | undefined;
   beforeEach(async () => {
     opened = await backend.open();
   });

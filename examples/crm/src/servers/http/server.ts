@@ -1,10 +1,9 @@
 import type { Logger } from '@hexok/logger';
 import { type MongoStore, migrate } from '@latticecms/store-mongo';
 import { serve } from 'srvx';
-import type { DomainEventPublisher } from '../../app/ports/events/domain-event-publisher.js';
 import type { CrmSessions } from '../../infra/auth/sessions.js';
 import { migrations } from '../../infra/migrations/index.js';
-import { createApp } from '../app.js';
+import { type AppPorts, createApp } from '../app.js';
 import { storeLogin } from '../auth/login.js';
 import { createHttpHandler } from './handler.js';
 
@@ -22,7 +21,7 @@ export type Running = {
  */
 export async function start(deps: {
   readonly store: MongoStore;
-  readonly events: DomainEventPublisher;
+  readonly events: AppPorts['events'];
   readonly sessions: CrmSessions;
   readonly support: ReadonlySet<string>;
   readonly logger: Logger;
