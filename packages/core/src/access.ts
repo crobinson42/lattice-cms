@@ -80,7 +80,7 @@ type Allowed<A, D> = A extends 'create' ? boolean : boolean | Where<D>;
 
 /** What an access function receives for `A`. Create also gets its input. */
 type AccessArgs<Actor, A, C extends AnyCollection> = A extends 'create'
-  ? { readonly actor: Actor; readonly data: z.output<C['schema']> }
+  ? { readonly actor: Actor; readonly data: z.output<C['clientInput']> }
   : { readonly actor: Actor };
 
 /**
@@ -284,7 +284,10 @@ export class CallAccess {
    * access `Where`. Throws FORBIDDEN when access says no; an unknown action
    * has no function, so it is refused too. A bypass reads across tenants,
    * and a generated write under it is FORBIDDEN. An actor with no tenant
-   * for the collection's field is FORBIDDEN before access is asked.
+   * for the collection's field is FORBIDDEN before access is asked. Create's
+   * `data` is the parsed data it will write. It is not parsed here: a second
+   * parse may change a value, and access would decide on one that is not
+   * stored.
    */
   async scope<C extends AnyCollection>(
     collection: C,

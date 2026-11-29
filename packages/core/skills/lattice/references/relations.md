@@ -10,6 +10,8 @@ Lattice has no joins. A relation is an id in one document, and population reads 
   schema: z.object({
     // The messages are what a form shows at the field.
     title: z.string().min(1, 'Enter a title'),
+    // Counted up in each organization, from 1: see CreateDeal.
+    number: z.int().positive(),
     // An archived deal still refers to its company, so it restricts too.
     companyId: ref('companies'),
 ```

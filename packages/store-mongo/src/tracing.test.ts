@@ -111,6 +111,7 @@ describe('MongoStore spans', () => {
     await store.count('deals', { title: { eq: 'hunter2' } });
     await store.update('deals', 'd1', { amount: 4243.5 });
     await store.remove('deals', 'd1');
+    await store.next('deals.number', 'acme-tenant');
 
     expect(exporter.getFinishedSpans().map((span) => span.name)).toEqual([
       'insert deals',
@@ -119,6 +120,7 @@ describe('MongoStore spans', () => {
       'aggregate deals',
       'findAndModify deals',
       'findAndModify deals',
+      'findAndModify _sequences',
     ]);
     expect(named('insert deals').kind).toBe(SpanKind.CLIENT);
     expect(named('insert deals').attributes).toEqual({
@@ -128,7 +130,7 @@ describe('MongoStore spans', () => {
       'db.collection.name': 'deals',
     });
     const recorded = recordedValues(exporter.getFinishedSpans());
-    for (const secret of [4242.5, 4243.5, 'hunter2', 4000.5]) {
+    for (const secret of [4242.5, 4243.5, 'hunter2', 4000.5, 'acme-tenant']) {
       expect(reveals(recorded, secret)).toBe(false);
     }
   });

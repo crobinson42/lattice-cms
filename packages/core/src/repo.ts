@@ -105,6 +105,17 @@ export interface Repo<C extends AnyCollection> {
     options?: InsertOptions,
   ): Promise<Doc<C>>;
   /**
+   * The next number of `field`'s sequence: 1, then 2, and so on. Calls at
+   * the same time get different numbers. A tenanted collection counts apart
+   * for each tenant, so `scope` needs one. It stores nothing in a document:
+   * write the number in `field`. In a transaction, use its repos: a rollback
+   * gives the number back. Otherwise a number whose insert fails is skipped.
+   */
+  next(
+    field: C['serverFields'][number],
+    scope: InsertScope<C>,
+  ): Promise<number>;
+  /**
    * Writes the fields in `patch` and bumps `updatedAt`; null when no doc in
    * scope has `id`, or it fails `options.if`. It never writes the tenant
    * field.
@@ -250,15 +261,32 @@ export function repo<C extends AnyCollection>(
 export function repo(
   store: CollectionStore,
   collection: AnyCollection,
-): Omit<Repo<AnyCollection>, 'insert'> & {
-  // Any collection: a global one's insert takes `unscoped` too.
+): Omit<Repo<AnyCollection>, 'insert' | 'next'> & {
+  // Any collection: a global one's insert and next take `unscoped` too.
   insert(
     data: z.input<AnyCollection['schema']>,
     scope: RepoScope<AnyCollection>,
     options?: InsertOptions,
   ): Promise<Doc<AnyCollection>>;
+  next(field: string, scope: RepoScope<AnyCollection>): Promise<number>;
 } {
   const { slug } = collection;
+  // The tenant a new row or number belongs to: undefined on a global
+  // collection. A row has no filter to meet yet, but a scope for another
+  // collection is still refused.
+  const stamp = (
+    scope: RepoScope<AnyCollection>,
+    method: 'insert' | 'next',
+  ): string | undefined => {
+    writable(collection, scope);
+    if (collection.tenant === undefined) return undefined;
+    if (scope === unscoped) {
+      throw new Error(
+        `Lattice: "${slug}" is tenanted, so ${method} needs a scope with a tenant, such as tenancy.scope()`,
+      );
+    }
+    return scope.tenantId;
+  };
   // A Where that code built is checked as an access answer is: an undefined
   // operand would drop its clause, so a guard would pass, or a find widen.
   const checked = (where: AnyWhere | undefined, source: string) => {
@@ -313,25 +341,25 @@ export function repo(
       });
     },
     async insert(data, scope, options) {
-      // A new row has no filter to meet, but a scope for another collection
-      // is still refused.
-      writable(collection, scope);
+      const tenantId = stamp(scope, 'insert');
       const { tenant } = collection;
-      if (tenant !== undefined && scope === unscoped) {
-        throw new Error(
-          `Lattice: "${slug}" is tenanted, so insert needs a scope with a tenant, such as tenancy.scope()`,
-        );
-      }
       // The tenant comes from the scope, after the parse: the schema has none.
       const parsed = parse(collection.schema, data);
       const doc: StoredDoc = stamped(
-        tenant === undefined || scope === unscoped
-          ? parsed
-          : { ...parsed, [tenant]: scope.tenantId },
+        tenant === undefined ? parsed : { ...parsed, [tenant]: tenantId },
         options?.id === undefined ? undefined : idOf(slug, options.id),
       );
       await store.insert(slug, doc);
       return doc;
+    },
+    async next(field, scope) {
+      const tenantId = stamp(scope, 'next');
+      if (!collection.serverFields.includes(field)) {
+        throw new Error(
+          `Lattice: "${field}" is not in the serverFields of ${slug}, so it has no sequence`,
+        );
+      }
+      return store.next(`${slug}.${field}`, tenantId);
     },
     async update(id, patch, scope, options) {
       const where = both(

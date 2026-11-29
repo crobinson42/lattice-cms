@@ -1114,6 +1114,124 @@ export const storeCases: readonly StoreCase[] = [
     },
   },
 
+  // ---------------------------------------------------------------- next
+  {
+    name: 'next counts from 1, apart for each sequence and each tenant',
+    async run(store) {
+      const counters: [string, string?][] = [
+        ['n_apart.a'],
+        ['n_apart.b'],
+        ['n_apart.a', ''],
+        ['n_apart.a', 't1'],
+        ['n_apart.a', 't2'],
+        // Pairs a joined key could mix up.
+        ['n_apart.a', 'undefined'],
+        ['n_apart.a:t1', 't2'],
+        ['n_apart.a', 't1:t2'],
+        ['n_apart.a,t1'],
+      ];
+      for (const expected of [1, 2]) {
+        for (const [sequence, tenantId] of counters) {
+          same(
+            await store.next(sequence, tenantId),
+            expected,
+            `next of ${show([sequence, tenantId])}`,
+          );
+        }
+      }
+    },
+  },
+  {
+    name: 'next gives calls at the same time different numbers, from the first call on',
+    async run(store) {
+      const numbers = await Promise.all(
+        Array.from({ length: 20 }, () => store.next('n_calls', 't1')),
+      );
+      same(
+        numbers.sort((a, b) => a - b),
+        Array.from({ length: 20 }, (_, index) => index + 1),
+        'the numbers, in order',
+      );
+    },
+  },
+  {
+    name: 'next in a transaction counts on, and the commit keeps it',
+    async run(store) {
+      same(await store.next('n_commit', 't1'), 1, 'before');
+      const inside = await store.transaction(async (tx) => [
+        await tx.next('n_commit', 't1'),
+        await tx.next('n_commit', 't1'),
+      ]);
+      same(inside, [2, 3], 'inside');
+      same(await store.next('n_commit', 't1'), 4, 'after the commit');
+    },
+  },
+  {
+    name: 'a rollback gives the numbers of its next calls back, a first one too',
+    needs: ['transactions'],
+    async run(store) {
+      same(await store.next('n_rollback', 't1'), 1, 'before');
+      await rejection(
+        store.transaction(async (tx) => {
+          await tx.next('n_rollback', 't1');
+          await tx.next('n_rollback', 't1');
+          await tx.transaction((inner) => inner.next('n_rollback', 't2'));
+          throw new Error('rolled back');
+        }),
+        'a throwing transaction',
+      );
+      same(await store.next('n_rollback', 't1'), 2, 'after the rollback');
+      same(await store.next('n_rollback', 't2'), 1, 'the first, again');
+    },
+  },
+  {
+    name: 'next gives transactions at the same time different numbers, from the first call on',
+    needs: ['transactions'],
+    async run(store) {
+      const numbers = await Promise.all(
+        Array.from({ length: 5 }, () =>
+          store.transaction((tx) => tx.next('n_transactions', 't1')),
+        ),
+      );
+      same(
+        numbers.sort((a, b) => a - b),
+        [1, 2, 3, 4, 5],
+        'the numbers, in order',
+      );
+    },
+  },
+  {
+    name: 'a rollback never gives back a number that next gave outside it',
+    needs: ['transactions'],
+    async run(store) {
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let started = () => {};
+      const running = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      const failing = store.transaction(async (tx) => {
+        await tx.next('n_outside');
+        started();
+        await gate;
+        throw new Error('failed');
+      });
+      await running;
+      // A store may make this call wait for the transaction.
+      const call = store.next('n_outside');
+      release();
+      await rejection(failing, 'the transaction');
+      const outside = await call;
+      same(
+        await store.next('n_outside'),
+        outside + 1,
+        'the number after the one given outside',
+      );
+    },
+  },
+
   // ---------------------------------------------------------------- count
   {
     name: 'count on an empty or unknown collection is 0',

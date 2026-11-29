@@ -107,7 +107,7 @@ function patchSchema(schema: z.ZodObject): z.ZodObject {
   });
 }
 
-/** The fields a patch's null clears: update removes their keys. */
+/** The fields that a null clears: update removes their keys. */
 function clearedFields(schema: z.ZodObject): ReadonlySet<string> {
   return new Set(
     Object.entries(schema.shape)
@@ -214,14 +214,52 @@ function outputsOf(
 }
 
 /**
+ * What a client sends to create: the schema without the fields only the
+ * server writes. The same type as the schema when there are none.
+ */
+export type ClientInput<Shape extends z.core.$ZodShape, S extends string> = [
+  S,
+] extends [never]
+  ? Schema<Shape>
+  : z.ZodObject<
+      { [K in keyof Shape as K extends S ? never : K]: Shape[K] },
+      z.core.$strip
+    >;
+
+/**
+ * The client input of `schema`. Built from the shape, because Zod 4's
+ * `omit` refuses a schema with an object-level refinement. A refinement may
+ * read a server field, so it runs on the whole document, before the write.
+ */
+function clientInputOf<Shape extends z.core.$ZodShape, S extends string>(
+  schema: Schema<Shape>,
+  serverFields: readonly S[],
+): ClientInput<Shape, S>;
+function clientInputOf(
+  schema: z.ZodObject,
+  serverFields: readonly string[],
+): z.ZodObject {
+  if (serverFields.length === 0) return schema;
+  return z.object(
+    Object.fromEntries(
+      Object.entries(schema.shape).filter(
+        ([name]) => !serverFields.includes(name),
+      ),
+    ),
+  );
+}
+
+/**
  * The input and output schema of each generated operation, from the
- * collection's schema and its output. The output has the tenant field;
- * create and update input never do, so a client cannot set or change it.
+ * collection's client input and its output. The output has the tenant field
+ * and the server fields; create and update input never do, so a client
+ * cannot set or change them.
  */
 export function operations<
   Shape extends z.core.$ZodShape,
   Tenant extends string = never,
->(schema: Schema<Shape>, output: Output<Shape, Tenant>) {
+  Input extends z.core.$ZodShape = Shape,
+>(schema: Schema<Input>, output: Output<Shape, Tenant>) {
   const id = z.object({ id: z.string() });
   return {
     find: {
@@ -243,7 +281,9 @@ export function operations<
     update: {
       input: patchSchema(schema),
       output,
-      cleared: clearedFields(schema),
+      // Every field's, a server field's too: a stored null is cleared
+      // although no client can send one.
+      cleared: clearedFields(output),
     },
     delete: { input: id, output },
   };
@@ -252,7 +292,8 @@ export function operations<
 export type Operations<
   Shape extends z.core.$ZodShape,
   Tenant extends string = never,
-> = ReturnType<typeof operations<Shape, Tenant>>;
+  Input extends z.core.$ZodShape = Shape,
+> = ReturnType<typeof operations<Shape, Tenant, Input>>;
 
 /**
  * The event classes of a collection, one per write. A payload's `doc` is the
@@ -319,11 +360,26 @@ export type Document<
   Tenant extends string = never,
 > = z.output<Operations<Shape, Tenant>['get']['output']>;
 
+/**
+ * A document's data on its way to the store: `Data`, with each server field
+ * optional. The same type as `Data` when there are none.
+ */
+export type Draft<Shape extends z.core.$ZodShape, S extends string = never> = [
+  S,
+] extends [never]
+  ? Data<Shape>
+  : Omit<Data<Shape>, S> & Partial<Pick<Data<Shape>, S & keyof Data<Shape>>>;
+
 export type ChangeArgs<
   Shape extends z.core.$ZodShape,
   Tenant extends string = never,
+  S extends string = never,
 > =
-  | { readonly data: Data<Shape>; readonly operation: 'create' }
+  | {
+      /** A server field is here only when an override gave it. */
+      readonly data: Draft<Shape, S>;
+      readonly operation: 'create';
+    }
   | {
       readonly data: Data<Shape>;
       readonly operation: 'update';
@@ -334,18 +390,20 @@ export type ChangeArgs<
 /**
  * Collection hooks. They transform data and nothing else (0019).
  * `beforeChange` gets the whole document after the change, without system
- * fields, on create and update alike. `afterRead` gets every document a
- * generated operation returns.
+ * fields, on create and update alike. It may set a server field, and one
+ * it leaves out keeps its value. `afterRead` gets every document a generated
+ * operation returns.
  */
 export type Hooks<
   Shape extends z.core.$ZodShape,
   Tenant extends string = never,
+  S extends string = never,
 > = {
   // Method signatures, not function properties: a method's parameters are
   // bivariant, so every collection stays assignable to AnyCollection.
   beforeChange?(
-    args: ChangeArgs<Shape, Tenant>,
-  ): Data<Shape> | Promise<Data<Shape>>;
+    args: ChangeArgs<Shape, Tenant, S>,
+  ): Draft<Shape, S> | Promise<Draft<Shape, S>>;
   afterRead?(args: {
     readonly doc: Document<Shape, Tenant>;
   }): Document<Shape, Tenant> | Promise<Document<Shape, Tenant>>;
@@ -358,6 +416,7 @@ export interface Collection<
   Tenant extends string = never,
   Relations extends AnyRelations = Record<never, never>,
   Maskable extends string = never,
+  Server extends string = never,
 > {
   readonly slug: Slug;
   /**
@@ -381,6 +440,10 @@ export interface Collection<
    * as its output.
    */
   readonly clientOutput: ClientOutput<Shape, Tenant, Maskable>;
+  /** The fields only the server writes. */
+  readonly serverFields: readonly Server[];
+  /** What a client sends to create: the schema without `serverFields`. */
+  readonly clientInput: ClientInput<Shape, Server>;
   /**
    * The indexes `build().ensure()` creates: the declared ones, then one per
    * ref field, led by the tenant field.
@@ -396,12 +459,12 @@ export interface Collection<
    * own catalog.
    */
   readonly events: Events<Slug, Shape, Tenant>;
-  readonly beforeChange?: Hooks<Shape, Tenant>['beforeChange'];
+  readonly beforeChange?: Hooks<Shape, Tenant, Server>['beforeChange'];
   readonly afterRead?: Hooks<Shape, Tenant>['afterRead'];
   /** The same collection with these hooks. A later call replaces a hook it names. */
   hooks(
-    hooks: Hooks<Shape, Tenant>,
-  ): Collection<Slug, Shape, Tenant, Relations, Maskable>;
+    hooks: Hooks<Shape, Tenant, Server>,
+  ): Collection<Slug, Shape, Tenant, Relations, Maskable, Server>;
 }
 
 /**
@@ -522,12 +585,21 @@ type AnyEventClass = Parameters<typeof EventCatalog>[1][string];
  */
 export type AnyCollection = Omit<
   Collection<string, z.core.$ZodShape>,
-  'events' | 'hooks' | 'tenant' | 'relations' | 'maskable' | 'clientOutput'
+  | 'events'
+  | 'hooks'
+  | 'tenant'
+  | 'relations'
+  | 'maskable'
+  | 'clientOutput'
+  | 'serverFields'
+  | 'clientInput'
 > & {
   readonly tenant: string | undefined;
   readonly relations: AnyRelations;
   readonly maskable: readonly string[];
   readonly clientOutput: Collection<string, z.core.$ZodShape>['output'];
+  readonly serverFields: readonly string[];
+  readonly clientInput: Schema<z.core.$ZodShape>;
   readonly events: Readonly<
     Record<keyof Events<string, z.core.$ZodShape>, AnyEventClass>
   >;
@@ -684,6 +756,7 @@ export function collection<
   const Tenant extends string = never,
   const R extends Readonly<Record<string, AnyMany>> = Record<never, never>,
   const M extends keyof Shape & string = never,
+  const S extends keyof Shape & string = never,
 >(
   slug: Slug,
   options: {
@@ -715,6 +788,13 @@ export function collection<
      */
     readonly maskable?: readonly M[];
     /**
+     * Schema fields only the server writes, such as `['number']`. Clients
+     * read, filter and sort by them, and create and update input leave them
+     * out. An override of create, `beforeChange`, the field's default or a
+     * repo write sets them.
+     */
+    readonly serverFields?: readonly S[];
+    /**
      * How the collection reads mid-sentence, such as `{ singular: 'person',
      * plural: 'people' }`. Generated summaries and the admin use it. Without
      * it, the label comes from the slug: `deal_stages` reads "deal stage"
@@ -725,7 +805,7 @@ export function collection<
     RefCheck<Shape> &
     TenantCheck<Shape, Tenant> &
     RelationCheck<Slug, Shape, Tenant, R>,
-): Collection<Slug, Shape, Tenant, RelationsOf<Slug, Tenant, R>, M> {
+): Collection<Slug, Shape, Tenant, RelationsOf<Slug, Tenant, R>, M, S> {
   for (const [name, field] of Object.entries(options.schema.shape)) {
     if (reservedFields.some((reserved) => reserved === name)) {
       throw new Error(`Lattice: "${name}" is a reserved field name`);
@@ -772,14 +852,18 @@ export function collection<
     }),
   );
   const maskable: readonly M[] = options.maskable ?? [];
-  for (const [index, field] of maskable.entries()) {
-    if (!names.includes(field) || maskable.indexOf(field) !== index) {
-      throw new Error(
-        `Lattice: maskable "${field}" is not a field of ${slug}, or is named twice`,
-      );
+  const serverFields: readonly S[] = options.serverFields ?? [];
+  const lists: Record<string, readonly string[]> = { maskable, serverFields };
+  for (const [option, fields] of Object.entries(lists)) {
+    for (const [index, field] of fields.entries()) {
+      if (!names.includes(field) || fields.indexOf(field) !== index) {
+        throw new Error(
+          `Lattice: ${option} "${field}" is not a field of ${slug}, or is named twice`,
+        );
+      }
     }
   }
-  return define<Slug, Shape, Tenant, RelationsOf<Slug, Tenant, R>, M>(
+  return define<Slug, Shape, Tenant, RelationsOf<Slug, Tenant, R>, M, S>(
     slug,
     options.schema,
     tenant,
@@ -787,6 +871,7 @@ export function collection<
     relationsOf(slug, tenant, options.relations),
     options.label ?? labelOf(slug),
     maskable,
+    serverFields,
   );
 }
 
@@ -836,6 +921,7 @@ function define<
   Tenant extends string,
   Relations extends AnyRelations,
   M extends string = never,
+  S extends string = never,
 >(
   slug: Slug,
   schema: Schema<Shape>,
@@ -844,7 +930,8 @@ function define<
   relations: Relations,
   label: Label,
   maskable: readonly M[] = [],
-): Collection<Slug, Shape, Tenant, Relations, M> {
+  serverFields: readonly S[] = [],
+): Collection<Slug, Shape, Tenant, Relations, M, S> {
   const { output, clientOutput } = outputsOf<Shape, Tenant, M>(
     slug,
     schema,
@@ -914,7 +1001,7 @@ function define<
       ? [{ fields: { ...lookup.fields, id: 1 } }]
       : [lookup];
   });
-  return declared<Slug, Shape, Tenant, Relations, M>(
+  return declared<Slug, Shape, Tenant, Relations, M, S>(
     slug,
     label,
     schema,
@@ -922,7 +1009,13 @@ function define<
     [...declaredIndexes, ...refIndexes],
     refs,
     relations,
-    { output, clientOutput, maskable },
+    {
+      output,
+      clientOutput,
+      maskable,
+      serverFields,
+      clientInput: clientInputOf(schema, serverFields),
+    },
     events(slug, output, tenant),
     {},
   );
@@ -1048,6 +1141,7 @@ function declared<
   Tenant extends string,
   Relations extends AnyRelations,
   M extends string,
+  S extends string,
 >(
   slug: Slug,
   label: Label,
@@ -1056,14 +1150,16 @@ function declared<
   indexes: readonly Index[],
   refs: readonly RefField[],
   relations: Relations,
-  outputs: {
+  schemas: {
     readonly output: Operations<Shape, Tenant>['get']['output'];
     readonly clientOutput: ClientOutput<Shape, Tenant, M>;
     readonly maskable: readonly M[];
+    readonly serverFields: readonly S[];
+    readonly clientInput: ClientInput<Shape, S>;
   },
   events: Events<Slug, Shape, Tenant>,
-  hooks: Hooks<Shape, Tenant>,
-): Collection<Slug, Shape, Tenant, Relations, M> {
+  hooks: Hooks<Shape, Tenant, S>,
+): Collection<Slug, Shape, Tenant, Relations, M, S> {
   return {
     slug,
     label,
@@ -1072,11 +1168,11 @@ function declared<
     indexes,
     refs,
     relations,
-    ...outputs,
+    ...schemas,
     events,
     ...hooks,
     hooks: (next) =>
-      declared<Slug, Shape, Tenant, Relations, M>(
+      declared<Slug, Shape, Tenant, Relations, M, S>(
         slug,
         label,
         schema,
@@ -1084,7 +1180,7 @@ function declared<
         indexes,
         refs,
         relations,
-        outputs,
+        schemas,
         events,
         { ...hooks, ...next },
       ),

@@ -477,6 +477,17 @@ describe('access per action', () => {
       pinned: false,
     });
   });
+
+  it('create’s scope passes its data on as given, with no parse', async () => {
+    const { context, created } = setup();
+    const { access } = context(callContext());
+    const data = { ownerId: 'u1', title: 't', extra: true };
+
+    await access.scope(Notes, 'create', data);
+
+    // No default, nothing dropped, and no VALIDATION for the missing rank.
+    expect(created).toEqual([data]);
+  });
 });
 
 describe('a method', () => {

@@ -51,23 +51,18 @@ import type { Deals } from '../../../domain/collections/deals.js';
 
 /**
  * A deal closes only through deals.close, which closes it once and
- * publishes DealClosed. So create and update refuse a won or lost stage,
- * and any closedAt, before they write. Typed from the deal's update input,
- * which create's input also fits, so a renamed field or stage breaks the
- * build here.
+ * publishes DealClosed. So create and update refuse a won or lost stage
+ * before they write. Typed from the deal's update input, which create's
+ * input also fits, so a renamed stage breaks the build here.
  */
 export function refuseClosing(
-  input: Pick<UpdateInput<typeof Deals>, 'stage' | 'closedAt'>,
+  input: Pick<UpdateInput<typeof Deals>, 'stage'>,
 ): void {
-  const issues = [
-    ...(input.stage === 'won' || input.stage === 'lost'
-      ? [{ path: ['stage'], message: 'Close a deal with deals.close' }]
-      : []),
-    ...(input.closedAt === undefined
-      ? []
-      : [{ path: ['closedAt'], message: 'deals.close sets closedAt' }]),
-  ];
-  if (issues.length > 0) throw LatticeError.VALIDATION({ issues });
+  if (input.stage === 'won' || input.stage === 'lost') {
+    throw LatticeError.VALIDATION({
+      issues: [{ path: ['stage'], message: 'Close a deal with deals.close' }],
+    });
+  }
 }
 ```
 
@@ -75,6 +70,55 @@ export function refuseClosing(
 - Take the generated operation on `deps` in the constructor, and build the instance with `generated.<slug>.<operation>` in `build()`. A relation's is `generated.<slug>.<relation>.<op>`. `generated` holds only the operations the app overrides.
 - Refuse before the call, with `LatticeError.VALIDATION` at the field's path. Nothing is written.
 - The generated operation keeps everything: the input parse, the access scope, hooks, `null` clears, the diff, the event and masking. The guards, the log line and the span run once, in the override's own use case.
+
+- A field that no client may write needs no rule. List it in `serverFields`. Read [collection.md](collection.md).
+
+## A create that sets a server field
+
+Give the values as the generated create's third argument. This one numbers each organization's deals:
+
+```ts
+// examples/crm/src/app/use-cases/deals/create-deal.ts
+  constructor(
+    private readonly deps: {
+      transaction: Transaction<
+        { deals: Repo<typeof Deals> },
+        {
+          deals: {
+            create: (
+              ctx: AppCtx,
+              input: CreateInput<typeof Deals>,
+              server: { number: number },
+            ) => Promise<Doc<typeof Deals>>;
+          };
+        }
+      >;
+    },
+  ) {
+    super();
+  }
+```
+
+```ts
+// examples/crm/src/app/use-cases/deals/create-deal.ts
+  async execute(
+    ctx: AppCtx,
+    input: CreateInput<typeof Deals>,
+  ): Promise<Doc<typeof Deals>> {
+    refuseClosing(input);
+    // A direct call's input is raw. Access and create get the same data.
+    const data = Deals.clientInput.parse(input);
+    const scope = await ctx.access.scope(Deals, 'create', data);
+    return this.deps.transaction(async ({ deals }, generated) => {
+      const number = await deals.next('number', scope);
+      return generated.deals.create(ctx, data, { number });
+    });
+  }
+```
+
+- `next` returns 1, 2 and so on for each tenant. Call it on the transaction's repos, so a create that fails gives its number back.
+- Parse `input` once, with `C.clientInput`. Give the same data to `ctx.access.scope(C, 'create', data)` and to the generated create. `scope` does not parse it.
+- Build it with the overrides factory's `transaction`, whose `work` also receives `generated`.
 
 ## An override that changes the operation
 
@@ -114,7 +158,7 @@ export class ArchiveDeal extends AppUseCase('deals.delete', {
 
 - Extend the app's family with the procedure's token, `<slug>.<action>`, and a `collection` static. Declare no `summary` or `effect`: an override keeps the generated ones.
 - Take repos on `deps` in the constructor. Annotate `execute` with the procedure's input and output types.
-- Get the scope with `ctx.access.scope(C, action)`. The family has already checked access for the action. The override uses that action's access function.
+- Get the scope with `ctx.access.scope(C, action)`, or `ctx.access.scope(C, 'create', data)` for create. The family has already checked access for the action. The override uses that action's access function.
 - Refuse as the generated operation does: `LatticeError.NOT_FOUND`, `CONFLICT` or `REFERENCED`. A domain refusal is a member of the app's own `Errors` catalog, declared in `framework({ errors })`.
 - Publish your own events. Lattice publishes nothing for an override that writes through repos.
 
@@ -124,14 +168,15 @@ Register both at composition, and build them from `generated` and the repos:
 // examples/crm/src/servers/rpc/contract.ts
     methods: { close: CloseDeal },
     // A deal closes only through deals.close: create and update refuse to.
+    // Create also numbers the deal.
     overrides: { create: CreateDeal, update: UpdateDeal, delete: ArchiveDeal },
 ```
 
 ```ts
 // examples/crm/src/servers/app.ts
-    overrides: ({ repos, generated }) => ({
+    overrides: ({ repos, generated, transaction }) => ({
       deals: {
-        create: new CreateDeal({ create: generated.deals.create }),
+        create: new CreateDeal({ transaction }),
         update: new UpdateDeal({ update: generated.deals.update }),
         delete: new ArchiveDeal({ deals: repos.deals }),
       },
@@ -148,6 +193,7 @@ A soft delete is this override plus a `read` filter that hides archived rows. Re
 - Do not skip the scope. A repo call with `unscoped` in an override ignores access and tenancy.
 - Do not give a collection that overrides `delete` a cascading ref. The cascade would hard-delete rows the override keeps.
 - Do not return a different shape. The procedure's output is fixed.
+- Do not spread server values into `input`, or a raw `input` into `repos.<slug>.insert`. `execute` can receive the caller's raw object, which may hold a server field. Use the generated create's third argument. For a repo insert or update, name each field you take from `input`. Do not parse it before an insert, which parses.
 - Do not copy the generated update into an override to add a rule. Check, then return `generated`.
 - Do not call `useCases.<slug>.<operation>` from an override. Its guards, log line and span would run twice.
 - An overridden read takes no `populate`: population runs in the generated read.

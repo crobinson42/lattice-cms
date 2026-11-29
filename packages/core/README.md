@@ -118,7 +118,7 @@ Lattice adds `id`, `createdAt` and `updatedAt` to every document, and the tenant
 
 `.hooks({ beforeChange?, afterRead? })` returns the same collection with those hooks. A later call replaces a hook it names.
 
-- `beforeChange({ data, operation, previous? })` runs after validation, before the write, on create and update. `data` is the whole document after the change, without system fields. It returns the data to store.
+- `beforeChange({ data, operation, previous? })` runs after validation, before the write, on create and update. `data` is the whole document after the change, without system fields. It returns the data to store. On a collection with [server fields](#server-fields), create's `data` has only the ones an override gave, and create checks the whole document after the hook. On create and update, a server field the hook leaves out keeps its value. On update, `undefined` removes an optional one.
 - `afterRead({ doc })` runs on every document a generated operation returns. It does not change what is stored or what events carry.
 
 ### The family
@@ -262,6 +262,7 @@ export const crm = framework({
     },
     methods: { close: CloseDeal },
     // A deal closes only through deals.close: create and update refuse to.
+    // Create also numbers the deal.
     overrides: { create: CreateDeal, update: UpdateDeal, delete: ArchiveDeal },
   })
   .collection(Activities, {
@@ -334,7 +335,7 @@ export {
 
 #### Exposing fewer operations
 
-`operations` lists the generated operations that clients can call. Leave it out to expose all seven. An operation nobody may call is better left out than refused: it costs no types, no MCP tool and no OpenAPI path. The crm's activities, above, have no generated `create`, since `log` sets the author.
+`operations` lists the generated operations that clients can call. Leave it out to expose all seven. An operation nobody may call is better left out than refused: it costs no types, no MCP tool and no OpenAPI path. The crm's activities, above, have no generated `create`, since an activity is created only with `log`.
 
 - An operation left out does not exist for a client. It is not in the contract, `useCases`, the catalog, OpenAPI, MCP or the admin. Over HTTP it is the same `404` as an unknown procedure. On a local client the property is missing.
 - A relation's `list` is exposed with `get`, and its `set` with `update`: the operations whose access they run.
@@ -390,9 +391,9 @@ export function createApp({ store, events }: AppPorts) {
         log: new LogActivity({ activities: repos.activities, events }),
       },
     }),
-    overrides: ({ repos, generated }) => ({
+    overrides: ({ repos, generated, transaction }) => ({
       deals: {
-        create: new CreateDeal({ create: generated.deals.create }),
+        create: new CreateDeal({ transaction }),
         update: new UpdateDeal({ update: generated.deals.update }),
         delete: new ArchiveDeal({ deals: repos.deals }),
       },
@@ -425,7 +426,7 @@ export type CrmApp = ReturnType<typeof createApp>;
 
 #### An override that adds a rule
 
-An override that only adds a rule checks the input, then returns the generated operation through `generated`. The crm's deals close only through `deals.close`, so its create and update refuse a won or lost stage, and any `closedAt`, then do what the generated ones do:
+An override that only adds a rule checks the input, then returns the generated operation through `generated`. The crm's deals close only through `deals.close`, so its create and update refuse a won or lost stage, then do what the generated ones do. Update's is only that:
 
 ```ts
 // examples/crm/src/app/use-cases/deals/update-deal.ts
@@ -455,9 +456,9 @@ export class UpdateDeal extends AppUseCase('deals.update', {
 
 ```ts
 // examples/crm/src/servers/app.ts
-    overrides: ({ repos, generated }) => ({
+    overrides: ({ repos, generated, transaction }) => ({
       deals: {
-        create: new CreateDeal({ create: generated.deals.create }),
+        create: new CreateDeal({ transaction }),
         update: new UpdateDeal({ update: generated.deals.update }),
         delete: new ArchiveDeal({ deals: repos.deals }),
       },
@@ -467,6 +468,7 @@ export class UpdateDeal extends AppUseCase('deals.update', {
 - `generated.<slug>.<operation>(ctx, input)` runs that generated operation: it parses the input, takes the call's access scope, runs the hooks, writes, and publishes the event. A relation's is `generated.<slug>.<relation>.<op>`. It holds only the operations the app overrides: `generated.deals.update` exists because deals overrides update, and `generated.companies.create` does not.
 - Each body checks what its own action needs: create's access, with the data it writes; a field withheld from the caller in an update patch, in a read's `where` or `sort`, or as countBy's `field`; and a read's `populate` keys. So a call from another override, such as a create override that calls `generated.deals.update`, skips nothing.
 - It runs no guards, logging or spans. The override's own use case has run them, so they run once, and the access function runs once.
+- A create body takes the collection's [server fields](#server-fields) as a third argument.
 - It is typed as a direct caller sees the generated use case: it takes the schema's input type and returns the stored document. The router masks the override's result, as it masks every result.
 - An override that changes what the operation does, such as `ArchiveDeal`, writes through `repos` instead, and publishes its own events.
 
@@ -513,7 +515,7 @@ Access decides what a call may see and change. It is a filter in the query: Latt
 
 `.collection(C, { access })` takes one function per action: `read` (find, count, countBy, get, and populating a ref to `C`), `create`, `update`, `delete`, and one per method. With `operations`, it takes only the writes that are listed; see [Exposing fewer operations](#exposing-fewer-operations).
 
-- Each function receives `{ actor }`, typed by the family's actor schema. `create` also receives `data`, its parsed input.
+- Each function receives `{ actor }`, typed by the family's actor schema. `create` also receives `data`, its parsed input, which has no [server fields](#server-fields).
 - `read`, `update`, `delete` and a method return `boolean` or a `Where` on `C`'s documents, or a promise of one. `create` returns `boolean`.
 - `true` allows every row. `false` refuses the call with `FORBIDDEN`. A `Where` limits the call to the rows that match: a row outside it is `NOT_FOUND` on get, update and delete, and `find` never returns it.
 - A missing function denies. `access: {}` denies everything. An override uses the function of the action it replaces.
@@ -521,9 +523,9 @@ Access decides what a call may see and change. It is a filter in the query: Latt
 - An access `Where` is ANDed with the caller's `where`, so a caller can only narrow it.
 - Lattice checks every access `Where` at runtime, from a function or from a `build({ access })` adapter, before the query runs. An undefined value, a field with no operator, an unknown field or operator, or an operand of the wrong type throws an `Error` that names the path. The call fails, and the filter is never widened. So `{ organizationId: { eq: actor.orgId } }` with no `orgId` fails closed, whatever the types said. An empty `or` is allowed, and matches nothing.
 
-A family guard checks access before every `execute`: generated operations, overrides and methods. The refusal is logged once. Each function runs once per call. Create's function receives the parsed data, and runs again only when an override hands create's body different data.
+A family guard checks access before every `execute`: generated operations, overrides and methods. The refusal is logged once. Each function runs once per call. Create's function receives the parsed data. It runs again when that data differs: an override hands create's body other data, or a direct caller's input gets a default that differs per parse, such as a random id. The last answer is for the data create writes, before server values and `beforeChange`. Do not decide on such a default.
 
-A hand-written use case gets its filter with `ctx.access.scope(C, action)`, and passes the `Scope` to its repo calls. It may ask for another collection's scope too, such as `ctx.access.scope(Posts, 'find')`.
+A hand-written use case gets its filter with `ctx.access.scope(C, action)`, and passes the `Scope` to its repo calls. It may ask for another collection's scope too, such as `ctx.access.scope(Posts, 'find')`. Create's function also needs its data, parsed: `ctx.access.scope(C, 'create', data)`, where `data` is `C.clientInput.parse(input)`. `scope` does not parse it.
 
 ```ts
 // examples/crm/src/app/use-cases/deals/close-deal.ts
@@ -696,6 +698,39 @@ const links = await client.posts.categories.list({ id, populate: ['categoriesId'
 - A `populate` list held in a `K[]` variable gives the wide type, where each ref is the id or the document, because it could hold any subset.
 - An overridden `get`, `find` or `list` is plain: it takes no `populate`, because the override serves it and population runs in the generated read.
 
+### Server fields
+
+`serverFields` names the fields only the server writes, such as a ticket's number or a deal's `closedAt` ([0049](../../docs/decisions/0049-server-fields-are-listed-and-numbered-by-the-store.md)):
+
+```ts
+// examples/crm/src/domain/collections/deals.ts
+  // Set by create, delete and close. No client writes them.
+  serverFields: ['number', 'archived', 'closedAt'],
+```
+
+A server field is not in create or update input. One a client sends anyway is dropped, as an unknown key is. Everything else treats it as any field: clients read, filter, sort and count by it, and it can be indexed.
+
+The server sets it in one of these ways:
+
+| Set by | When |
+| --- | --- |
+| The schema's default, such as `z.enum(statuses).default('draft')` | The generated create, and `Repo.insert` |
+| An override of create | `generated.deals.create(ctx, input, { number })` |
+| `beforeChange` | Create and update |
+| A repo write | `Repo.insert` and `Repo.update`, in a method, an override or a handler |
+
+- **Give server values as the third argument. Never spread them into `input`.** It takes server fields only, and only create has it. `execute` can receive the caller's raw object, which may hold a server field. `generated.deals.create` parses `input`, so it drops that field. `repos.deals.insert({ ...input, number })` would store any other server field in it, such as `archived`. An override that writes through a repo names each field it takes from `input`, such as `repos.deals.insert({ title: input.title, number }, scope)`, and never passes the rest on. Do not parse before `insert`, which parses: a second parse may change a value that access approved.
+- Create's access function receives the parsed input. An override of create that asks for the scope parses `input` once, then gives the same data to `ctx.access.scope` and to the generated create. The server values are added after access is asked.
+- `beforeChange` then sees those values and may change them. It does not see a server field's default on create.
+- After the hook, create checks the whole document against the schema. So a default fills a server field nothing set, and an object-level `.refine()` can read one. A failed check is `VALIDATION`. The check changes only server fields: the rest are stored as the hook returned them. So on create an object-level `.overwrite()` does not change a client's field. The check parses each client field again, so write each `.overwrite()` to give the same value when it runs twice. On update, the document is parsed before the hook and not after it. So a wrong server value the hook returns is stored, and the next update of that document fails.
+- A server field whose value is missing or invalid is a plain `Error` that names the field and never its value, since no client can fix it. Over HTTP it is `INTERNAL`. Update also checks a stored one, so add a required server field with a migration that fills it.
+- `.collection()` throws when it exposes `create`, a server field is required, and there is no default, override of `create` or `beforeChange` to set it.
+- On update, a `beforeChange` that returns only the fields it knows does not remove a server field. Return `undefined` for an optional one to remove it. Return a changed object or list as a new one: a change made inside the old one is kept.
+- A collection that clients never create in can have server fields too. The crm's activities have `serverFields: ['authorId']`: `activities.log` sets the author, and `activities.update` cannot change it.
+- Server fields are not hidden. To withhold one, add it to `maskable` too; see [Field masking](#field-masking).
+
+The admin's forms leave server fields out. For one that counts up, see [Numbering documents](#numbering-documents).
+
 ### Field masking
 
 A collection names the fields a caller's rules may withhold, with `maskable`. Composition gives each a read rule, in `.collection(C, { fields })`; see [Masking by role](#masking-by-role). The rule receives `{ actor }` and is asked once per call per collection.
@@ -706,6 +741,8 @@ export const Deals = collection('deals', {
   schema: z.object({
     // The messages are what a form shows at the field.
     title: z.string().min(1, 'Enter a title'),
+    // Counted up in each organization, from 1: see CreateDeal.
+    number: z.int().positive(),
     // An archived deal still refers to its company, so it restricts too.
     companyId: ref('companies'),
     amount: z
@@ -728,6 +765,8 @@ export const Deals = collection('deals', {
       fields: z.object({ role: contactRole }),
     }),
   },
+  // Set by create, delete and close. No client writes them.
+  serverFields: ['number', 'archived', 'closedAt'],
   // Only managers and support see amounts: the contract's fields rule.
   maskable: ['amount'],
 ```
@@ -735,7 +774,7 @@ export const Deals = collection('deals', {
 - A withheld field is left out of what a client receives: `get`, `find`, `create`, `update` and `delete`, a relation's `list`, and documents populated into another collection's read, under the caller's rule for that collection. It is masked where every procedure returns to a client (HTTP, `createLocalClient`, MCP), so overrides and methods are masked too.
 - A client's type has the field optional: `deal.amount` is `number | undefined`, for every caller, since types cannot follow the actor. `ClientDoc<C>` names that document; `Doc<C>` stays the stored one.
 - A `where` or a `sort` on a field the caller may not read, at any depth, on `find`, `count` or `countBy`, or countBy's `field`, is `VALIDATION` naming its path. So no filter, count, order or cursor reveals it. A caller who may read it filters and sorts as usual.
-- An `update` whose patch names a field the caller may not read, with a value or `null`, is `VALIDATION` at its path: `"amount" is not readable, so it cannot be changed`. A caller cannot see what the write would destroy. The family's guard checks it, so an override of `update` is refused too. `create` still takes the field, so a caller who may not read a required maskable field can create the document.
+- An `update` whose patch names a field the caller may not read, with a value or `null`, is `VALIDATION` at its path: `"amount" is not readable, so it cannot be changed`. A caller cannot see what the write would destroy. The family's guard checks it, so an override of `update` is refused too. `create` still takes the field, so a caller who may not read a required maskable field can create the document. A field in `serverFields` too is in neither input, so one a client sends is dropped before this check.
 - A method that returns a collection's documents declares `output: Deals.clientOutput`, or a schema built from it (`.extend()`, `.pick()`, `shape.amount`). An output that holds a maskable field where it is required, such as `Deals.output`, throws at `build()`, and so does an output Lattice cannot see through (`z.lazy()`, a transform, `z.custom()`, `z.unknown()`, `z.any()`) in an app with a maskable field.
 - Server code sees whole documents: repos, direct `useCases.*.execute` calls and events' `doc`. A page rendered for a user calls through `createLocalClient`. Masking for a webhook happens where the webhook maps the event.
 - In JSON Schema, and so in OpenAPI and MCP, the field is optional, with `x-lattice-maskable: true` and the description "Withheld when the caller may not read it." Its `where` entry says "Refused (VALIDATION) when the caller may not read amount.", and a `sort` that could name it says the same. Meta the app gave the field, such as a `title`, stays.
@@ -1021,6 +1060,60 @@ export const authContract = router({
 - Password hashes and failed attempts live in store collections Lattice never registers, `credentials` and `login_attempts`, so no procedure, MCP tool or OpenAPI document can reach them.
 - The crm's [README](../../examples/crm/README.md#passwords-and-their-limits) gives the hashing and lockout rules.
 
+### Numbering documents
+
+A number such as a ticket's or a deal's is a server field that counts up in each tenant. `repos.deals.next('number', scope)` returns the next one: 1, then 2, and so on. Calls at the same time get different numbers. The crm's create takes one, and gives it to the generated create as its third argument:
+
+```ts
+// examples/crm/src/app/use-cases/deals/create-deal.ts
+  constructor(
+    private readonly deps: {
+      transaction: Transaction<
+        { deals: Repo<typeof Deals> },
+        {
+          deals: {
+            create: (
+              ctx: AppCtx,
+              input: CreateInput<typeof Deals>,
+              server: { number: number },
+            ) => Promise<Doc<typeof Deals>>;
+          };
+        }
+      >;
+    },
+  ) {
+    super();
+  }
+```
+
+```ts
+// examples/crm/src/app/use-cases/deals/create-deal.ts
+  async execute(
+    ctx: AppCtx,
+    input: CreateInput<typeof Deals>,
+  ): Promise<Doc<typeof Deals>> {
+    refuseClosing(input);
+    // A direct call's input is raw. Access and create get the same data.
+    const data = Deals.clientInput.parse(input);
+    const scope = await ctx.access.scope(Deals, 'create', data);
+    return this.deps.transaction(async ({ deals }, generated) => {
+      const number = await deals.next('number', scope);
+      return generated.deals.create(ctx, data, { number });
+    });
+  }
+```
+
+`new CreateDeal({ transaction })` takes the overrides factory's `transaction`, as in [`build()`](#build). Its `work` receives the repos and `generated`, both in the transaction.
+
+- `next` takes the name of a server field. Each field counts on its own. A global collection has one counter for each field, and takes `unscoped` too.
+- `next` stores nothing in a document. Write the number in the field.
+- In an override of create, take the scope from `ctx.access.scope(Deals, 'create', data)`, with the parsed data. A `read` scope refuses a caller who can create and not read. `next` through a bypass is `FORBIDDEN`, as a write is.
+- **Use the transaction's repos.** Then a create that fails gives its number back. A call outside a transaction, or on a store without them, leaves a gap when the insert fails. `work` may run more than once, so do not use a number outside it.
+- **Keep a unique index** on the tenant field and the number, such as `{ fields: { organizationId: 1, number: 1 }, unique: true }`. `next` does not look at the documents: the index refuses a number written without it.
+- **Every insert takes its number from `next`**, seeds, scripts and tests included. One that writes `number: 1` itself does not move the counter, so the first `next` is also 1, and that create is a `CONFLICT`.
+- Transactions that count on the same counter at the same time wait for each other or run again. Keep slow work, such as an HTTP call, out of them. Where gaps are allowed, call `next` before the transaction.
+- To number documents that exist, or to start a counter above 1, write a migration. The store's README has both: [`@latticecms/store-mongo`](../store-mongo#sequences).
+
 ### Masking by role
 
 The edge puts the member's role on the actor ([The auth edge](#the-auth-edge)), and the collection's `fields` rule reads it:
@@ -1035,7 +1128,7 @@ The edge puts the member's role on the actor ([The auth edge](#the-auth-edge)), 
     },
 ```
 
-A member's `deals.find` has no `amount`, and a `where` or `sort` on it is `VALIDATION`. A manager and support read it, and a manager filters by it. A member may still set it on create or update; the response leaves it out. The crm tests this over HTTP in [`masking.test.ts`](../../examples/crm/src/servers/http/masking.test.ts).
+A member's `deals.find` has no `amount`, and a `where` or `sort` on it is `VALIDATION`. A manager and support read it, and a manager filters by it. A member may still set it on create, and the response leaves it out. An update that names it is `VALIDATION`. The crm tests this over HTTP in [`masking.test.ts`](../../examples/crm/src/servers/http/masking.test.ts).
 
 ### Testing what a collection exposes
 
@@ -1073,7 +1166,7 @@ expect(await visible('read')).toEqual(['Ada', 'u1']);
 expect(await visible('search')).toEqual(['Ada']);
 ```
 
-- Test each action by its own key. A method has its own rule, so a test of `read` says nothing about `search`.
+- Test each action by its own key. A method has its own rule, so a test of `read` says nothing about `search`. Test create by calling it: its function needs the data.
 - `context` and `repos` come from `build()`. Make one context per call.
 - This tests the rule. It does not test that a method uses it, so call the method too.
 - The repo returns whole documents, so it cannot test masking. Call a procedure, such as `get` or a method, through `createLocalClient`, once as a caller who may read the field and once as one who may not.
@@ -1254,9 +1347,9 @@ The edge checks the organization header on every call, as in [The auth edge](#th
 
 ### `collection()` options
 
-`collection(slug, { schema, tenant?, indexes?, relations?, maskable?, label? })`
+`collection(slug, { schema, tenant?, indexes?, relations?, maskable?, serverFields?, label? })`
 
-Returns a `Collection` with `slug`, `label`, `schema`, `tenant`, `indexes`, `output`, `clientOutput`, `maskable`, `events` and `hooks()`. `output` is the stored document's schema: the collection's schema plus `id`, `createdAt`, `updatedAt` and the tenant field. `clientOutput` is the document a client receives: `output`, with each maskable field optional.
+Returns a `Collection` with `slug`, `label`, `schema`, `tenant`, `indexes`, `output`, `clientOutput`, `clientInput`, `maskable`, `serverFields`, `events` and `hooks()`. `output` is the stored document's schema: the collection's schema plus `id`, `createdAt`, `updatedAt` and the tenant field. `clientOutput` is the document a client receives: `output`, with each maskable field optional. `clientInput` is what create takes: the collection's schema without its server fields.
 
 - `schema` is a `z.object()`. Unknown keys are stripped.
 - `id`, `createdAt`, `updatedAt`, `and` and `or` are reserved field names, listed in `reservedFields`. The tenant field may not be one either.
@@ -1265,6 +1358,7 @@ Returns a `Collection` with `slug`, `label`, `schema`, `tenant`, `indexes`, `out
 - `tenant: 'organizationId'` makes the collection tenanted; see [Tenancy](#tenancy). Without it, the collection is global.
 - A field name may not contain `.`, start with `$`, or be `_id`: MongoDB would read it as a path, an operator or the id.
 - `maskable: ['amount']` names schema fields a caller's rules may withhold; see [Field masking](#field-masking). A maskable field may not be a ref or in a unique index.
+- `serverFields: ['number']` names schema fields only the server writes; see [Server fields](#server-fields). Each may be any schema field, a ref or a maskable one included. A name that is not a schema field, or is there twice, throws.
 - `label: { singular: 'person', plural: 'people' }` says how the collection reads mid-sentence, in generated summaries and the admin. Without it, the label comes from the slug: `deal_stages` reads "deal stage" and "deal stages". Declare it when the slug's singular would be wrong, as for `people` or `news`. `labelOf(slug)` returns the label a slug gets.
 - A field's label in a client such as the admin is its name in words, or its JSON Schema `title`: `amount: z.number().meta({ title: 'Deal value' })`. Zod's `.meta()` reaches the catalog, OpenAPI and MCP.
 - `indexes` lists the indexes the store creates at startup, through `build().ensure()`: `[{ fields: { stage: 1, createdAt: -1 } }, { fields: { email: 1 }, unique: true }]`. Fields are named from the stored document, so the system fields and the tenant field count; any other name is a compile error and a throw. Key order is the index's order. `present: ['emails']` makes a unique index cover only rows where each listed field has a value: not missing or null, and for an array, an element that is neither null nor an array. So two contacts without emails, or two rows whose optional `externalId` is unset, do not clash. A row the index covers is keyed by every element, null included, as without `present`. `present` needs `unique: true`, and each listed field must be one of the index's. `id` needs no index. A tenanted collection's indexes usually lead with the tenant field, because every call filters by it; Lattice does not add it for you. A unique one must include it, anywhere in its keys. Without it, two tenants could not hold the same value, and a `CONFLICT` would tell one tenant what another holds. Leaving it out is a compile error and a throw.
@@ -1323,7 +1417,7 @@ const openIn = new Map(groups.map(({ key, count }) => [key, count]));
 
 `update` takes `{ id }` and the fields to change. A field left out keeps its value, and a patch never applies a default.
 
-- `null` clears an optional field with no default: the key is removed, and the `updated` event's `doc` lacks it. Its JSON Schema, and so its client type, takes `null`: `closedAt?: string | null`.
+- `null` clears an optional field with no default: the key is removed, and the `updated` event's `doc` lacks it. Its JSON Schema, and so its client type, takes `null`: `expectedCloseDate?: string | null`.
 - A nullable field stores `null`. A required or defaulted field refuses `null` with `VALIDATION` at its path.
 - The document after the change is validated with the whole schema, so an object-level `.refine()` holds on update too.
 
@@ -1363,12 +1457,13 @@ Every procedure declares `UNAUTHORIZED` (401), `FORBIDDEN` (403), `NOT_FOUND` (4
 
 ### `Repo` and `Doc`
 
-`Repo<C>` is a typed view of the store for one collection: `get`, `getMany`, `find`, `count`, `countBy`, `insert`, `update` and `remove`. Use it in hand-written use cases and event handlers. It is trusted: it runs no hooks, no events and no access check.
+`Repo<C>` is a typed view of the store for one collection: `get`, `getMany`, `find`, `count`, `countBy`, `insert`, `next`, `update` and `remove`. Use it in hand-written use cases and event handlers. It is trusted: it runs no hooks, no events and no access check.
 
 - `insert` takes the schema's input type and parses it, as create does: defaults apply, unknown keys are dropped, and a failed check throws `LatticeError` `VALIDATION` with create's issues. Then it stamps `id`, `createdAt` and `updatedAt`.
 - `update` takes a typed patch of the schema's output and writes it as given, with no parse. It bumps `updatedAt`. A key set to `undefined` removes the field.
 - `update` and `remove` take `{ if }`, a `Where` the row must meet. It is checked in the same store call as the write, so nothing can change the row between the check and the write. A row that fails it is left alone and the call returns null, as a missing row does.
 - `insert` takes `{ id }`, for a row that shares another's id, such as a projection of it. The id is any non-empty string, not only a UUID, so `${eventId}:${field}` works as a deterministic id. An id that exists is `LatticeError` `CONFLICT`. Without it, the id is a new UUID. Generated create always uses a new UUID. Never pass an id a client sent: a `CONFLICT` with `fields: ['id']` would tell the client that id exists, in any tenant.
+- `next(field, scope)` counts up a server field's numbers; see [Numbering documents](#numbering-documents).
 - `countBy({ field, where?, limit? }, scope)` groups and orders as the generated countBy does. It is trusted: it counts by the tenant field or a withheld one. `limit` defaults to 1000 and has no upper bound. Its `key` is typed from the field: `'open' | 'closed' | null` for an enum, the element type or null for an array.
 - Each `Where` a repo takes, in `find`, `count`, `countBy` and `if`, is checked at runtime as an access answer is. An undefined operand or a field with no operator throws, instead of dropping a clause.
 
@@ -1382,7 +1477,7 @@ if (booked === null) throw DomainError.SlotTaken({ id });
 
 Every call takes a scope as its last argument: the call's `Scope` from `ctx.access.scope()`, a tenant's from `tenancy.scope()`, or `unscoped`. A row outside the scope acts as missing. `unscoped` reads and writes every row; trusted code that acts for no caller passes it, such as a script. A `Scope` for another collection throws.
 
-On a tenanted collection, `insert` stamps the scope's tenant and does not take `unscoped`. `update` never writes the tenant field. `scope.tenantId` is the tenant, for a method's own events.
+On a tenanted collection, `insert` stamps the scope's tenant, `next` counts for it, and neither takes `unscoped`. `update` never writes the tenant field. `scope.tenantId` is the tenant, for a method's own events.
 
 `Doc<C>` is the collection's stored document type.
 
@@ -1457,24 +1552,7 @@ methods: ({ transaction }) => ({ deals: { closeAndLog: new CloseAndLog({ transac
 - Repos publish no events. Publish after `transaction` resolves, so a rolled-back write publishes nothing.
 - `work` may run more than once: MongoDB retries a transaction on a transient error. Keep side effects out of it.
 - How atomic it is depends on the store (`CollectionStore.transaction`). `MongoStore` needs a replica set. On a standalone server, the writes run in order, with no rollback. `MemoryStore` rolls back and runs transactions one at a time. It is for tests and development.
-- **A `CONFLICT` inside `work` ends the transaction.** MongoDB aborts a transaction on a duplicate key. Code that catches the `CONFLICT` and carries on never commits: the driver runs `work` again until it times out. `MemoryStore` throws at once instead. Let the `CONFLICT` end `work`, and run the transaction again:
-
-```ts
-// A ticket's number is the highest so far plus 1. Two requests can read the same
-// highest, so the unique index on number refuses one, and it runs again.
-for (let attempt = 1; ; attempt += 1) {
-  try {
-    return await this.deps.transaction(async ({ tickets }) => {
-      const scope = ctx.access.scope('tickets');
-      const { docs } = await tickets.find({ sort: ['-number'], limit: 1 }, scope);
-      return tickets.insert({ ...input, number: (docs[0]?.number ?? 0) + 1 }, scope);
-    });
-  } catch (error) {
-    if (!LatticeError.is(error) || error.code !== 'CONFLICT' || attempt === 3) throw error;
-  }
-}
-```
-
+- **A `CONFLICT` inside `work` ends the transaction.** MongoDB aborts a transaction on a duplicate key. Code that catches the `CONFLICT` and carries on never commits: the driver runs `work` again until it times out. `MemoryStore` throws at once instead. Let the `CONFLICT` end `work`. To try again, run the whole transaction again, a limited number of times. Do not number documents this way: [`next`](#numbering-documents) does not clash.
 - Do not call `transaction` inside `work`. It starts a separate transaction: its writes commit on their own, and on MongoDB a write to a row the outer one wrote conflicts, so the driver retries it, and the outer one stalls until the driver gives up. Code that runs inside a transaction takes the repos `work` received as arguments.
 
 In the overrides factory, `work` also receives `generated`, bound to the transaction. An override runs the generated operation and its own writes as one unit:
@@ -1516,11 +1594,12 @@ overrides: ({ transaction }) => ({ tickets: { update: new UpdateTicket({ transac
 
 ### `CollectionStore` and `MemoryStore`
 
-`CollectionStore` is the hexok port every collection uses: `ensure`, `find`, `count`, `countBy`, `get`, `getMany`, `insert`, `update`, `remove` and `transaction`. A `where` on a single-row call limits the rows it can touch; a row outside it acts as missing. `MemoryStore` is the in-memory adapter, for tests and examples. It stores copies and enforces unique indexes.
+`CollectionStore` is the hexok port every collection uses: `ensure`, `find`, `count`, `countBy`, `get`, `getMany`, `insert`, `update`, `next`, `remove` and `transaction`. A `where` on a single-row call limits the rows it can touch; a row outside it acts as missing. `MemoryStore` is the in-memory adapter, for tests and examples. It stores copies and enforces unique indexes.
 
 - `ensure(collection, indexes)` creates the indexes a collection lacks and never drops one. An `Index` is `{ fields: { status: 1, createdAt: -1 }, unique?, present? }`. A unique index treats a missing field as null, as MongoDB does, and keys each element of an array field, so two documents that share one element clash. A write that breaks one is `CONFLICT`, with the index's fields.
 - `count(collection, where?)` counts the documents that match.
 - `countBy({ collection, field, where?, limit })` returns `{ groups: { key, count }[], more }`, with countBy's rules for arrays, null, order and the cut. The conformance cases check each.
+- `next(sequence, tenantId?)` adds one to a counter and returns it: 1 the first time. Each pair of `sequence` and `tenantId` is one counter, and no tenant is a counter of its own. Calls at the same time get different numbers. A transaction's rollback gives its numbers back. `MemoryStore` keeps a counter where it is when a call outside the transaction has taken a later number, so it never gives that number out twice.
 - `transaction(work)` runs `work` with a store whose calls join one unit: a commit, or on a throw, nothing. Each store makes it as atomic as it can, and a store without transactions runs `work` on itself, in order. A `transaction` on the store `work` receives joins the outer one. `MemoryStore` hands `work` a store of its own, as MongoDB binds calls to a session, and undoes that store's writes on a throw. It runs one transaction at a time; one started on the root store from inside `work` runs beside it, as a separate one. A call on the root store runs at once, sees writes not yet committed, and is kept on a rollback. A `CONFLICT` aborts the transaction, as on MongoDB, and a call on the transaction's store after it ends throws.
 
 ### Writing a store adapter
@@ -1557,7 +1636,7 @@ it.each(storeCases.filter((c) => !c.needs?.includes('transactions')))('$name', (
 - `Withheld` is `{ id: string }`: a populated document the caller may not read.
 - `LatticeMeta` is the `lattice` key of each procedure's meta; see [MCP and OpenAPI](#mcp-and-openapi).
 - `ClientDoc<C>` is a collection's document as a client receives it, each maskable field optional.
-- `CreateInput<C>` is what create takes: the schema's input, so a defaulted field may be left out. `UpdateInput<C>` is what update takes: the `id`, and each field to change, with `null` on each field it clears. An override of create or update declares them as its input. Neither has the tenant field.
+- `CreateInput<C>` is what create takes: the schema's input, so a defaulted field may be left out. `UpdateInput<C>` is what update takes: the `id`, and each field to change, with `null` on each field it clears. An override of create or update declares them as its input. Neither has the tenant field or a server field.
 - `ReadUseCase<Proc, Ctx>` is the type of a populating read in `useCases`: its `execute` is generic in the `populate` list.
 - `Ref<Slug, OnDelete>`, `Many<Target, Through, Fields, OnDelete>`, `RelationsOf` and `JoinShape` are the types of refs, relations and join collections. `OnDelete` and `ManyOnDelete` are their `onDelete` values. An app names them only when it exports its collections from a package with declarations.
 - `CallAccess` is the type of `ctx.access`. `AccessRequest<Actor>` is what `Access.check` receives.
@@ -1571,11 +1650,12 @@ The tests prove each of these.
 - An override keeps the contract's types, and a method adds a typed procedure.
 - Each call writes one log line. Each refusal is logged once, whether the call came over RPC, in process, or through `useCases`.
 - No use case runs when access says `false`, and no row outside an access `Where` is read, changed or returned.
-- Each access function runs once per call.
+- Each access function runs once per call. Create's runs again only when its data differs; see [Access](#access).
 - No call reaches another tenant's rows through its scope, and every bypassed call is logged. `onDelete`'s system steps cross tenants only where [Refs and `onDelete`](#refs-and-ondelete) says so.
 - Events publish only after a successful write.
 - A populated document passes its collection's `read` access and tenant, or comes back as `{ id }`.
 - A field a caller may not read never reaches it through a procedure's output, a filter, a count, a sort or a cursor, and the caller's update cannot change or clear it.
+- A client never sets a server field through a generated create or update.
 - An update patch never resets a field to its default.
 - On update, the merged document is validated with the whole schema.
 

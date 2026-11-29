@@ -117,6 +117,13 @@ export abstract class CollectionStore extends Port('CollectionStore') {
     where?: AnyWhere,
   ): Promise<StoredDoc | null>;
   /**
+   * Adds one to a counter and returns it: 1 the first time. Each pair of
+   * `sequence` and `tenantId` is one counter; no tenant is a counter of its
+   * own. Calls at the same time get different numbers. In a transaction, a
+   * rollback gives the number back.
+   */
+  abstract next(sequence: string, tenantId?: string): Promise<number>;
+  /**
    * Runs `work` as one unit with a store whose calls join it: a commit, or
    * on a throw, nothing. Each store makes it as atomic as it can. A store
    * without transactions runs `work` on itself, in order. A `transaction`
@@ -137,6 +144,8 @@ export abstract class CollectionStore extends Port('CollectionStore') {
 type State = {
   readonly collections: Map<string, Map<string, StoredDoc>>;
   readonly indexes: Map<string, Index[]>;
+  /** Each sequence's last number, by tenant. */
+  readonly sequences: Map<string, Map<string | undefined, number>>;
   /** The running transaction, by async context, to find a root call from its work. */
   readonly running: AsyncLocalStorage<Tx>;
   /** Settles when the transaction that holds the store ends. */
@@ -172,6 +181,7 @@ export class MemoryStore extends Adapter(CollectionStore) {
   #state: State = {
     collections: new Map(),
     indexes: new Map(),
+    sequences: new Map(),
     running: new AsyncLocalStorage(),
     turn: Promise.resolve(),
   };
@@ -278,6 +288,22 @@ export class MemoryStore extends Adapter(CollectionStore) {
         (all.get(collection) ?? []).filter((index) => !added.includes(index)),
       );
     });
+  }
+
+  async next(sequence: string, tenantId?: string): Promise<number> {
+    this.live();
+    const { sequences } = this.#state;
+    const counters = sequences.get(sequence) ?? new Map();
+    sequences.set(sequence, counters);
+    const before = counters.get(tenantId) ?? 0;
+    const number = before + 1;
+    counters.set(tenantId, number);
+    // A call outside the transaction may have taken a later number. Going
+    // back past it would give that number out twice, so this one is skipped.
+    this.#tx?.undo.push(() => {
+      if (counters.get(tenantId) === number) counters.set(tenantId, before);
+    });
+    return number;
   }
 
   /**

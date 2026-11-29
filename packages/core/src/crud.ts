@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { CallAccess } from './access.js';
 import type {
   Action,
@@ -366,12 +366,69 @@ async function populated(
   });
 }
 
+/** The server fields in `data`. */
+function serverOnly(collection: AnyCollection, data: Data<AnyShape>) {
+  return Object.fromEntries(
+    Object.entries(data).filter(([field]) =>
+      collection.serverFields.includes(field),
+    ),
+  );
+}
+
 async function change(
   call: Call,
   args: ChangeArgs<AnyShape>,
 ): Promise<Data<AnyShape>> {
   const { beforeChange } = call.collection;
-  return beforeChange === undefined ? args.data : beforeChange(args);
+  if (beforeChange === undefined) return args.data;
+  // A hook that rebuilds the document from the fields it knows would remove
+  // the server's, which no client can write back. Read before the hook runs,
+  // because it may change `data` in place.
+  const kept = serverOnly(call.collection, args.data);
+  const next = await beforeChange(args);
+  return { ...kept, ...next };
+}
+
+/**
+ * `data` parsed with the whole schema: its defaults, and its object-level
+ * refinements. A server field's own value is checked first, as a plain
+ * error: no client can send one, so VALIDATION would blame the caller.
+ */
+function whole(
+  collection: AnyCollection,
+  data: object,
+  operation: 'create' | 'update',
+): Data<AnyShape> {
+  const values = new Map<string, unknown>(Object.entries(data));
+  for (const field of collection.serverFields) {
+    const schema = collection.schema.shape[field];
+    const value = values.get(field);
+    if (schema !== undefined && !z.safeParse(schema, value).success) {
+      throw new Error(
+        `Lattice: ${collection.slug}.${field} is a server field, and its value is ${value === undefined ? 'missing' : 'invalid'}. ${operation === 'create' ? 'Set it in an override of create, in beforeChange or with a default.' : 'Fix the stored document with a migration or a repo write.'}`,
+      );
+    }
+  }
+  return parse(collection.schema, data);
+}
+
+/** The server field values an override gave create: those fields only. */
+function serverValues(
+  collection: AnyCollection,
+  given: Readonly<Record<string, unknown>>,
+) {
+  const { slug, serverFields } = collection;
+  const unknown = Object.keys(given).find(
+    (field) => !serverFields.includes(field),
+  );
+  if (unknown !== undefined) {
+    throw new Error(
+      `Lattice: ${slug}.create was given "${unknown}" as a server value, which is not one of its serverFields`,
+    );
+  }
+  return Object.fromEntries(
+    Object.entries(given).filter(([, value]) => value !== undefined),
+  );
 }
 
 /**
@@ -432,7 +489,11 @@ async function withLinks(
 
 const operations: Record<
   Action,
-  (call: Call, raw: unknown) => Promise<unknown>
+  (
+    call: Call,
+    raw: unknown,
+    server?: Readonly<Record<string, unknown>>,
+  ) => Promise<unknown>
 > = {
   async find(call, raw) {
     const { where, sort, limit, after } = parse(call.ops.find.input, raw);
@@ -501,12 +562,30 @@ const operations: Record<
       : withLinks(call, call.collection, populate, doc, document);
   },
 
-  async create(call, raw) {
+  async create(call, raw, server = {}) {
     const input = parse(call.ops.create.input, raw);
     // Create has no scope to filter by, so its access is asked here, with
     // the data it will write.
     await call.access.scope(call.collection, 'create', input);
-    const data = await change(call, { data: input, operation: 'create' });
+    const given = serverValues(call.collection, server);
+    const changed = await change(call, {
+      data: { ...input, ...given },
+      operation: 'create',
+    });
+    // With server fields, the client's input is not the whole schema, and a
+    // hook may set one: the whole document is checked here. Only the server
+    // fields come from this parse. Access approved the client's as they are,
+    // and a second parse may change one, as `.overwrite()` can.
+    const data =
+      call.collection.serverFields.length === 0
+        ? changed
+        : {
+            ...changed,
+            ...serverOnly(
+              call.collection,
+              whole(call.collection, changed, 'create'),
+            ),
+          };
     // Stamped after beforeChange, so a hook cannot pick the tenant.
     const { tenant } = call.collection;
     const doc = stamped(
@@ -544,13 +623,14 @@ const operations: Record<
     // A null on a field it clears removes the key (0035); a nullable field
     // keeps its null as a value.
     const { cleared } = call.ops.update;
-    const merged = parse(
-      call.ops.create.input,
+    const merged = whole(
+      call.collection,
       Object.fromEntries(
         Object.entries({ ...data, ...patch }).filter(
           ([key, value]) => value !== null || !cleared.has(key),
         ),
       ),
+      'update',
     );
     // beforeChange sees the whole document after the change, as on create.
     // A hook that returns the tenant field changes nothing: update never
@@ -621,7 +701,13 @@ const operations: Record<
  * the body its use case runs, and what an override's `generated` calls
  * (0036). It runs no guards, logging or spans; the calling use case has.
  */
-export type Body<Ctx> = (ctx: Ctx, input: unknown) => Promise<unknown>;
+export type Body<Ctx> = (
+  ctx: Ctx,
+  input: unknown,
+  // Create's alone. A generated use case never passes it, so only an
+  // override's code can.
+  server?: Readonly<Record<string, unknown>>,
+) => Promise<unknown>;
 
 /** The body of one generated operation. */
 export function operationBody<Actor>(
@@ -636,7 +722,7 @@ export function operationBody<Actor>(
   collections: ReadonlyMap<string, AnyCollection>,
 ): Body<FamilyContext<Actor>> {
   const run = operations[action];
-  return async (ctx, raw) =>
+  return async (ctx, raw, server) =>
     run(
       {
         store,
@@ -652,6 +738,7 @@ export function operationBody<Actor>(
         collections,
       },
       raw,
+      server,
     );
 }
 

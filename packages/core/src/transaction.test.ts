@@ -101,6 +101,9 @@ class Recording extends Adapter(CollectionStore) {
   override remove(...args: Parameters<MemoryStore['remove']>) {
     return this.inner.remove(...args);
   }
+  override next(...args: Parameters<MemoryStore['next']>) {
+    return this.inner.next(...args);
+  }
   override transaction<T>(work: (store: CollectionStore) => Promise<T>) {
     return this.inner.transaction((tx) => {
       const joined = this.joined;
