@@ -215,6 +215,15 @@ describe('without get', () => {
   });
 });
 
+describe('a method whose input has no JSON Schema', () => {
+  it('has no action: the admin cannot build its form', async () => {
+    const { app } = await withReceipt();
+    open('/admin/files', app.fetch);
+    await screen.findByText('Files cannot be listed here.');
+    expect(screen.queryByRole('button', { name: 'Upload' })).toBeNull();
+  });
+});
+
 describe('relations', () => {
   it('has no tab for a relation it cannot list, and no editor without set', async () => {
     const { app, receipt } = await withReceipt();

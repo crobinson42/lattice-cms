@@ -176,6 +176,22 @@ class OpenFile extends AppUseCase('files.open', {
   }
 }
 
+/** Its input has no JSON Schema, so the admin cannot build a form for it. */
+class UploadFile extends AppUseCase('files.upload', {
+  collection: Files,
+  input: z.object({ name: z.string(), file: z.instanceof(Blob) }),
+  output: z.object({ size: z.number() }),
+  summary: 'Upload a file.',
+  effect: 'write',
+}) {
+  async execute(
+    _ctx: UseCase.Ctx<typeof AppUseCase>,
+    input: { readonly file: Blob },
+  ) {
+    return { size: input.file.size };
+  }
+}
+
 class CloseDeal extends AppUseCase('deals.close', {
   collection: Deals,
   input: z.object({ id: z.string(), outcome: z.enum(['won', 'lost']) }),
@@ -271,9 +287,9 @@ const fw = framework({
   .collection(Notes, { access: {} })
   .collection(Tags, { access: { read: anyone }, operations: ['find'] })
   .collection(Files, {
-    access: { read: anyone, open: anyone, rename: anyone },
+    access: { read: anyone, open: anyone, rename: anyone, upload: anyone },
     operations: [],
-    methods: { open: OpenFile, rename: RenameFile },
+    methods: { open: OpenFile, rename: RenameFile, upload: UploadFile },
   })
   .collection(Logs, { access: { create: anyone }, operations: ['create'] })
   .collection(Owners, { access: { read: anyone }, operations: [] })
@@ -303,7 +319,11 @@ export function adminApp() {
         close: new CloseDeal(repos.deals),
         countWon: new CountWon(repos.deals),
       },
-      files: { open: new OpenFile(), rename: new RenameFile() },
+      files: {
+        open: new OpenFile(),
+        rename: new RenameFile(),
+        upload: new UploadFile(),
+      },
     }),
   });
   const handler = new FetchHandler(built.app);

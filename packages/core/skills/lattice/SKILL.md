@@ -91,7 +91,7 @@ Use hexok and ts-pf directly for these, with their skills (`hexok`, `ts-pf-*`).
 - **Clients, MCP and OpenAPI.** `@ts-pf/client`, `@ts-pf/mcp`, `@ts-pf/openapi` and `@ts-pf/codegen` read the contract. Lattice gives each procedure its summary and effect.
 - **Delivery.** Queues, workers, webhooks and integration events are hexok's packages. Lattice gives events to the app's publisher, or stores them in an opt-in outbox. `@latticecms/store-mongo`'s relay hands each stored one to the app's `publish`.
 - **Read events and pattern subscriptions.** Reads publish nothing. A handler names its event.
-- **File uploads.** Not built yet.
+- **A file field.** Not built. The app stores bytes through its own storage port. The README's "A method that takes a file" has the methods, and what `confirm` must check.
 
 ## Conventions
 

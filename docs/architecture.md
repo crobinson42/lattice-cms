@@ -53,7 +53,7 @@ Lattice owns only the rows marked **Lattice** ([0001](decisions/0001-build-on-he
 | MCP tools | `@ts-pf/mcp` | Every operation becomes a tool, described by Lattice's procedure meta |
 | OpenAPI, other languages | `@ts-pf/openapi`, `@ts-pf/codegen` | Codegen profile for non-TypeScript clients |
 | Typed clients | `@ts-pf/client` + `client-http`, `@ts-pf/swr`, `@ts-pf/mvc-kit` | Web and admin clients use the same contract |
-| File uploads | `@ts-pf/file` (multipart) at the edge; the bytes go through the app's own storage port | Not built in Lattice. An app owns a storage port named for its need, with an adapter for AWS S3 or an S3-compatible store. The file's metadata is a tenanted collection, so access and tenancy cover it |
+| File uploads | A presigned URL by default, or `@ts-pf/file` (multipart) at the edge for a small file. The app's own storage port signs the URLs, and checks, copies and removes the objects | Not built in Lattice. An app owns a storage port named for its need, with an adapter for AWS S3 or an S3-compatible store. The file's metadata is a tenanted collection, so access and tenancy cover it |
 | Admin UI | **Lattice** `admin` package: a React component that renders the `catalog()` JSON the app serves ([0032](decisions/0032-the-admin-is-a-react-package-fed-by-the-served-catalog.md)) | `examples/crm` serves it at `/admin` |
 | CLI | **Lattice** `cli`, bin `lattice` ([0034](decisions/0034-the-cli-edits-app-code-or-refuses-and-runs-built-code.md)) | Scaffolds collections and migrations, and runs migrations |
 
