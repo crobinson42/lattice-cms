@@ -1,5 +1,11 @@
 # @latticecms/core
 
+## 0.13.2
+
+### Patch Changes
+
+- [#35](https://github.com/crobinson42/lattice-cms/pull/35) [`c9eb793`](https://github.com/crobinson42/lattice-cms/commit/c9eb7937909ab016c763ab29c099271f4ffcde91) Thanks [@crobinson42](https://github.com/crobinson42)! - The README has two more recipes. "Mounting beside other routers" says which routers `build().app` nests in, and how handlers share prefixes. "A method that takes a file" has presigned uploads and small files in a method's input. `confirm` checks a copy that the client cannot change, and a download takes its extension from the checked type. The agent skill points to it. No code changed.
+
 ## 0.13.1
 
 ### Patch Changes
