@@ -10,6 +10,7 @@ const servers = [
   'src/infra/seed/demo.test.ts',
   'src/servers/http/server.test.ts',
   'src/servers/http/tracing.test.ts',
+  'src/servers/worker/worker.test.ts',
   'src/web/admin.browser.test.ts',
   'src/web/app.browser.test.ts',
   'src/web/companies.browser.test.ts',
