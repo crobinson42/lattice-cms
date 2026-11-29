@@ -465,7 +465,7 @@ export class DomainEvents extends EventCatalog('domain-events', {
   postPublished: PostPublishedEvent,
 }) {}
 ```
-- Handlers are hexok `EventHandler` classes, subscribed in the worker with one consumer group per handler. Delivery is at least once, so a handler stays idempotent with an id from the event's own data, such as `deal.closed:<deal id>`. Where the data has none, the app's subscriber can pass the outbox id to `handle` as a second argument, which the handler declares as optional. The crm's subscriber uses the id only in its logs and spans.
+- Handlers are hexok `EventHandler` classes, subscribed in the worker with one consumer group per handler. Delivery is at least once, so a handler stays idempotent with an id from the event's own data, such as `deal.closed:<deal id>`. Where the data has none, the app's subscriber can pass the outbox id to `handle` as a second argument, which the handler declares as optional and the subscriber's handler type must have. The crm's subscriber uses the id only in its logs and spans.
 - Collection events are domain events. They stay inside one product and may change with it.
 - Another product never subscribes to them. The app maps a domain event to a versioned `@hexok/integration-events` message at the edge.
 - Webhooks to customers are a handler that publishes through `@hexok/webhooks`, with its own webhook catalog, so internal fields never reach a customer endpoint.
