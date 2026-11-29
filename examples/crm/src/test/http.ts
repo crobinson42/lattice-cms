@@ -1,10 +1,9 @@
 import { MemoryLogger } from '@hexok/logger';
 import { type CollectionStore, unscoped } from '@latticecms/core';
-import type { DomainEventPublisher } from '../app/ports/events/domain-event-publisher.js';
 import type { CrmSessions } from '../infra/auth/sessions.js';
 import type { Hasher } from '../infra/auth/store-credentials.js';
 import { MemoryDomainEventPublisher } from '../infra/events/memory-domain-events.js';
-import { createApp } from '../servers/app.js';
+import { type AppPorts, createApp } from '../servers/app.js';
 import { storeLogin } from '../servers/auth/login.js';
 import { createHttpHandler } from '../servers/http/handler.js';
 import { organizationHeader } from '../servers/http/headers.js';
@@ -46,7 +45,7 @@ export function httpSetup(
     readonly now?: () => number;
     readonly hasher?: Hasher;
     /** Where domain events go. Default: kept in memory. */
-    readonly events?: DomainEventPublisher;
+    readonly events?: AppPorts['events'];
   } = {},
 ) {
   const logger = new MemoryLogger();

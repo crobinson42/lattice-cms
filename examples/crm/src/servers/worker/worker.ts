@@ -6,11 +6,11 @@ import {
   Webhooks,
   type WebhooksConfig,
 } from '@hexok/webhooks';
-import type { CollectionStore } from '@latticecms/core';
+import { type CollectionStore, outbox } from '@latticecms/core';
 import { PublishDealClosed } from '../../app/event-handlers/deal-closed-integration.js';
 import { SendDealClosedWebhook } from '../../app/event-handlers/deal-closed-webhook.js';
+import { DomainEvents } from '../../domain/events/domain-events.js';
 import { WebhookEvents } from '../../domain/events/webhook-events.js';
-import { QueueDomainEventPublisher } from '../../infra/events/queue-domain-events.js';
 import { CrmDeals } from '../../integration/deals.js';
 import { createApp } from '../app.js';
 import { subscribeHandler } from './subscribe.js';
@@ -31,7 +31,7 @@ export type RunningWorker = {
 
 /**
  * Starts the worker over started ports: it consumes the domain events the
- * HTTP process publishes, sends webhooks on its own queue, and publishes the
+ * outbox relay publishes, sends webhooks on its own queue, and publishes the
  * crm's integration contract on the queue other products read. The worker is
  * system code: its handlers use repos with the event's tenant, never an
  * actor's access.
@@ -50,10 +50,10 @@ export async function startWorker(deps: {
 }): Promise<RunningWorker> {
   const { logger } = deps;
   // The repos only: the worker runs no procedure. A handler that publishes a
-  // domain event of its own would publish it to the same queue.
+  // domain event of its own would store it in the same outbox.
   const { repos } = createApp({
     store: deps.store,
-    events: new QueueDomainEventPublisher({ queue: deps.domainQueue }),
+    events: outbox(DomainEvents),
   });
   const webhooks = new Webhooks(
     {

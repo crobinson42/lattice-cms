@@ -78,7 +78,7 @@ class DeleteCompany extends AppUseCase('companies.delete', {
     ctx: AppCtx,
     input: { id: string },
   ): Promise<Doc<typeof Companies>> {
-    return this.deps.transaction(async ({ logs }, generated) => {
+    return this.deps.transaction(async ({ repos: { logs }, generated }) => {
       const company = await generated.companies.delete(ctx, input);
       await logs.insert(
         { message: `deleted ${company.name}` },
@@ -144,6 +144,30 @@ async function seed(repos: ReturnType<typeof setup>['repos'], name: string) {
   );
   return { company, project };
 }
+
+describe('a transaction whose client reads from secondaries', () => {
+  it('reads from the primary', async () => {
+    await store.stop();
+    store = new MongoStore({
+      url: dbs.url,
+      database,
+      client: { readPreference: 'secondaryPreferred' },
+    });
+    await store.start();
+    const { repos, transaction } = setup();
+    const { company } = await seed(repos, 'Acme');
+    const scope = tenancy.scope(Companies, 'A');
+    const read = await transaction(async ({ repos: { companies } }) => {
+      await companies.update(company.id, { name: 'Beta' }, scope);
+      return [
+        (await companies.get(company.id, scope))?.name,
+        (await companies.find({}, scope)).docs.map(({ name }) => name),
+        await companies.count({}, scope),
+      ];
+    });
+    expect(read).toEqual(['Beta', ['Beta'], 1]);
+  });
+});
 
 describe('an override’s transaction on MongoStore', () => {
   it('commits the generated delete, its cascade and a repo write together, then publishes', async () => {

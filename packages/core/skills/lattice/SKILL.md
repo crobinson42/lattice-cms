@@ -89,9 +89,8 @@ Use hexok and ts-pf directly for these, with their skills (`hexok`, `ts-pf-*`).
 - **Authentication.** The edge proves the caller with `@hexok/auth` and builds the actor. Use cases receive the actor and never import auth or HTTP.
 - **Serving.** `@ts-pf/server-http`'s `FetchHandler` serves the built `app`. The context function is the app's.
 - **Clients, MCP and OpenAPI.** `@ts-pf/client`, `@ts-pf/mcp`, `@ts-pf/openapi` and `@ts-pf/codegen` read the contract. Lattice gives each procedure its summary and effect.
-- **Delivery.** Queues, workers, webhooks and integration events are hexok's packages. Lattice publishes collection events to the app's publisher, and nothing more.
+- **Delivery.** Queues, workers, webhooks and integration events are hexok's packages. Lattice gives events to the app's publisher, or stores them in an opt-in outbox. `@latticecms/store-mongo`'s relay hands each stored one to the app's `publish`.
 - **Read events and pattern subscriptions.** Reads publish nothing. A handler names its event.
-- **An outbox.** A publish after a write can be lost in a crash.
 - **File uploads.** Not built yet.
 
 ## Conventions

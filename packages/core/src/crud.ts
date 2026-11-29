@@ -15,6 +15,7 @@ import { maxLinks } from './collection.js';
 import { LatticeError, parse } from './errors.js';
 import type { Family, FamilyContext } from './family.js';
 import { refuseWithheld } from './mask.js';
+import { committed, type Delivery } from './outbox.js';
 import { linkFields, type PopulateInput } from './populate.js';
 import type { Referrers, RefField } from './relations.js';
 import { findQuery, stamped, touched } from './repo.js';
@@ -35,18 +36,10 @@ export type Executable<Ctx> = {
   execute(ctx: Ctx, input: unknown): Promise<unknown>;
 };
 
-/**
- * The app's event publisher, such as app-template's `DomainEventPublisher`.
- * `publish` is a method signature, so its parameter is bivariant: a publisher
- * typed by any catalog fits here. `.collection()` checks that it takes that
- * collection's events.
- */
-export type EventPublisher = { publish(event: object): Promise<void> };
-
 /** What one generated call works with. */
 type Call = {
   readonly store: CollectionStore;
-  readonly events: EventPublisher;
+  readonly events: Delivery;
   readonly collection: AnyCollection;
   readonly ops: Operations<AnyShape>;
   /** The access and tenant filter of this call, for every store call. */
@@ -437,9 +430,9 @@ function serverValues(
  * strips unknown keys and applies the create schema's defaults.
  */
 /*
- * Each write publishes its event after the store write succeeds, so a failed
- * write publishes nothing. A publish that fails reaches the caller although
- * the write stays: the delivery gap architecture.md accepts until the outbox.
+ * `committed` runs only each write, and delivers its events. Hooks, access
+ * and masking stay outside it, so a store that runs the write again does not
+ * run them again.
  */
 /**
  * `document` with the `many()` relations in `keys` populated, as `get`
@@ -593,14 +586,15 @@ const operations: Record<
         ? data
         : { ...withoutTenant(call.collection, data), [tenant]: call.tenantId },
     );
-    await call.store.insert(call.collection.slug, doc);
-    await call.events.publish(
-      new call.collection.events.created({
+    await committed(call.store, call.events, false, async (store) => {
+      await store.insert(call.collection.slug, doc);
+      const created = new call.collection.events.created({
         doc,
         actorId: call.actorId,
         ...tenantPayload(call),
-      } satisfies Payload<'created'>),
-    );
+      } satisfies Payload<'created'>);
+      return { value: undefined, owed: [created] };
+    });
     return read(call, doc);
   },
 
@@ -647,52 +641,62 @@ const operations: Record<
         .filter((key) => !isDeepStrictEqual(data[key], next[key]))
         .map((key) => [key, next[key]]),
     );
-    const updated = await call.store.update(
-      call.collection.slug,
-      id,
-      touched(changes),
-      call.scope,
+    const doc = await committed(
+      call.store,
+      call.events,
+      false,
+      async (store) => {
+        const updated = await store.update(
+          call.collection.slug,
+          id,
+          touched(changes),
+          call.scope,
+        );
+        if (updated === null) throw notFound(call, id);
+        const event = new call.collection.events.updated({
+          doc: documentOf(call, updated),
+          previous,
+          actorId: call.actorId,
+          ...tenantPayload(call),
+        } satisfies Payload<'updated'>);
+        return { value: updated, owed: [event] };
+      },
     );
-    if (updated === null) throw notFound(call, id);
-    await call.events.publish(
-      new call.collection.events.updated({
-        doc: documentOf(call, updated),
-        previous,
-        actorId: call.actorId,
-        ...tenantPayload(call),
-      } satisfies Payload<'updated'>),
-    );
-    return read(call, updated);
+    return read(call, doc);
   },
 
   async delete(call, raw) {
     const { id } = parse(call.ops.delete.input, raw);
     const { slug } = call.collection;
-    // With refs to this collection, onDelete runs in one store transaction,
-    // and its events publish only after the commit (0028).
-    const { removed, owed } =
-      (call.referrers.get(slug) ?? []).length === 0
-        ? { removed: await call.store.remove(slug, id, call.scope), owed: [] }
-        : await call.store.transaction(async (store) => {
-            const doc = await store.get(slug, id, call.scope);
-            if (doc === null) throw notFound(call, id);
-            const plan = await planDelete(store, call.referrers, {
-              collection: call.collection,
-              doc,
-            });
-            const owed = await applyPlan(store, call, plan);
-            return { removed: await store.remove(slug, id, call.scope), owed };
+    // With refs to this collection, onDelete runs in the same store
+    // transaction, whose events are owed only once it commits (0028).
+    const referred = (call.referrers.get(slug) ?? []).length > 0;
+    const doc = await committed(
+      call.store,
+      call.events,
+      referred,
+      async (store) => {
+        const owed: object[] = [];
+        if (referred) {
+          const found = await store.get(slug, id, call.scope);
+          if (found === null) throw notFound(call, id);
+          const plan = await planDelete(store, call.referrers, {
+            collection: call.collection,
+            doc: found,
           });
-    if (removed === null) throw notFound(call, id);
-    for (const event of owed) await call.events.publish(event);
-    await call.events.publish(
-      new call.collection.events.deleted({
-        doc: documentOf(call, removed),
-        actorId: call.actorId,
-        ...tenantPayload(call),
-      } satisfies Payload<'deleted'>),
+          owed.push(...(await applyPlan(store, call, plan)));
+        }
+        const removed = await store.remove(slug, id, call.scope);
+        if (removed === null) throw notFound(call, id);
+        const event = new call.collection.events.deleted({
+          doc: documentOf(call, removed),
+          actorId: call.actorId,
+          ...tenantPayload(call),
+        } satisfies Payload<'deleted'>);
+        return { value: removed, owed: [...owed, event] };
+      },
     );
-    return read(call, removed);
+    return read(call, doc);
   },
 };
 
@@ -713,7 +717,7 @@ export type Body<Ctx> = (
 export function operationBody<Actor>(
   family: Family<Actor>,
   store: CollectionStore,
-  events: EventPublisher,
+  events: Delivery,
   collection: AnyCollection,
   ops: Operations<AnyShape>,
   action: Action,
@@ -773,7 +777,7 @@ export function generatedUseCase<Actor>(
 export function relationBody<Actor>(
   family: Family<Actor>,
   store: CollectionStore,
-  events: EventPublisher,
+  events: Delivery,
   collection: AnyCollection,
   name: string,
   relation: AnyRelation,
@@ -836,8 +840,8 @@ export function relationBody<Actor>(
     const actorId = family.actorId(ctx.actor);
     const tenant = tenantId === undefined ? {} : { tenantId };
     // The set replaces the links by diffing: an unchanged link keeps its id
-    // and createdAt, and each change owes its own event, after the commit.
-    const { docs, owed } = await store.transaction(async (tx) => {
+    // and createdAt, and each change owes its own event.
+    const docs = await committed(store, events, true, async (tx) => {
       const existing: StoredDoc[] = [];
       for await (const doc of every(tx, join, linksOf(id, tenantId))) {
         existing.push(doc);
@@ -906,9 +910,8 @@ export function relationBody<Actor>(
         );
         docs.push(updated);
       }
-      return { docs, owed };
+      return { value: docs, owed };
     });
-    for (const event of owed) await events.publish(event);
     return { docs: docs.map((doc) => documentOf({ collection: join }, doc)) };
   }
 

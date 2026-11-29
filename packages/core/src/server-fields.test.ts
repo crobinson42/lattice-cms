@@ -97,7 +97,7 @@ class CreateTicket extends Family('tickets.create', { collection: Tickets }) {
     this.deps.seen.push(input);
     const data = Tickets.clientInput.parse(input);
     const scope = await ctx.access.scope(Tickets, 'create', data);
-    return this.deps.transaction(async ({ tickets }, generated) => {
+    return this.deps.transaction(async ({ repos: { tickets }, generated }) => {
       const number = await tickets.next('number', scope);
       return generated.tickets.create(ctx, data, { number });
     });

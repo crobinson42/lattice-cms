@@ -1,5 +1,5 @@
 import { MemoryLogger } from '@hexok/logger';
-import { MongoClient } from 'mongodb';
+import { MongoClient, MongoServerError } from 'mongodb';
 import {
   afterAll,
   afterEach,
@@ -8,6 +8,7 @@ import {
   expect,
   inject,
   it,
+  vi,
 } from 'vitest';
 import {
   type Migration,
@@ -15,6 +16,7 @@ import {
   MongoStore,
   migrate,
 } from './index.js';
+import { connectionOf } from './mongo-store.js';
 import { databases } from './test/databases.js';
 
 const dbs = databases();
@@ -32,6 +34,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await store.stop();
   await raw.close();
   await dbs.drop(database);
@@ -313,6 +316,72 @@ describe('transaction: true', () => {
   });
 });
 
+describe('a client that reads from secondaries and writes with w: 1', () => {
+  it('migrates on the primary, and records with a majority', async () => {
+    await store.stop();
+    const commands: { name: string; command: Record<string, unknown> }[] = [];
+    store = new MongoStore({
+      url: dbs.url,
+      database,
+      client: {
+        readPreference: 'secondaryPreferred',
+        writeConcern: { w: 1 },
+        monitorCommands: true,
+      },
+    });
+    await store.start();
+    const { client } = connectionOf(store);
+    client.on('commandStarted', ({ commandName: name, command }) => {
+      commands.push({ name, command });
+    });
+
+    const counted: number[] = [];
+    const { ran } = await migrate(
+      store,
+      [
+        step(1, []),
+        {
+          id: 2,
+          name: 'reads',
+          transaction: true,
+          async up({ db, session }) {
+            const options = session === undefined ? {} : { session };
+            const runs = db.collection('runs');
+            await runs.insertOne({ id: 2 }, options);
+            counted.push((await runs.find({}, options).toArray()).length);
+          },
+        },
+      ],
+      { logger: new MemoryLogger() },
+    );
+
+    expect(ran.map(({ id }) => id)).toEqual([1, 2]);
+    expect(counted).toEqual([2]);
+    const on = (name: string) =>
+      commands
+        .filter(
+          (sent) =>
+            sent.name === name &&
+            (name === 'commitTransaction' ||
+              sent.command[name] === '_migrations'),
+        )
+        .map(({ command }) => command);
+    const [read] = on('find');
+    expect(read?.readConcern).toEqual({ level: 'majority' });
+    // The driver sends none for the primary.
+    expect(read?.$readPreference).toBeUndefined();
+    // The second record is in the transaction, whose commit waits instead.
+    expect(on('insert').map(({ writeConcern }) => writeConcern)).toEqual([
+      { w: 'majority' },
+      undefined,
+    ]);
+    // The driver adds a timeout of its own to a commit.
+    expect(on('commitTransaction')).toMatchObject([
+      { writeConcern: { w: 'majority' } },
+    ]);
+  });
+});
+
 describe('the lock', () => {
   it('runs each migration once across two processes; the second waits, then runs nothing', async () => {
     const other = new MongoStore({ url: dbs.url, database });
@@ -430,6 +499,51 @@ describe('the lock', () => {
       ),
     ).toBe('LockLost');
     expect(aborted).toBe(true);
+    expect(await db().collection('_migrations').countDocuments()).toBe(0);
+  });
+
+  it.each([false, true])(
+    'does not record a migration once the lease’s time is over, before any timer says so (transaction: %s)',
+    async (transaction) => {
+      // As after the process was suspended: the clock is ahead, and the
+      // timers have not run.
+      const late: Migration = {
+        id: 1,
+        name: 'late',
+        transaction,
+        async up() {
+          const now = Date.now();
+          vi.spyOn(Date, 'now').mockReturnValue(now + 60_000);
+        },
+      };
+      expect(
+        await codeOf(migrate(store, [late], { logger: new MemoryLogger() })),
+      ).toBe('LockLost');
+      expect(await db().collection('_migrations').countDocuments()).toBe(0);
+    },
+  );
+
+  it('does not run a transaction again once the lease’s time is over', async () => {
+    let ups = 0;
+    const retried: Migration = {
+      id: 1,
+      name: 'retried',
+      transaction: true,
+      async up() {
+        ups += 1;
+        if (ups > 1) return;
+        const now = Date.now();
+        vi.spyOn(Date, 'now').mockReturnValue(now + 60_000);
+        // The driver runs the transaction again on this.
+        const error = new MongoServerError({ message: 'transient' });
+        error.addErrorLabel('TransientTransactionError');
+        throw error;
+      },
+    };
+    expect(
+      await codeOf(migrate(store, [retried], { logger: new MemoryLogger() })),
+    ).toBe('LockLost');
+    expect(ups).toBe(1);
     expect(await db().collection('_migrations').countDocuments()).toBe(0);
   });
 

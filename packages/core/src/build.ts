@@ -40,6 +40,7 @@ import {
   type FieldsMap,
   familyContext,
 } from './access.js';
+import { Attempt } from './attempt.js';
 import {
   type Action,
   type AnyCollection,
@@ -48,7 +49,7 @@ import {
   operations,
 } from './collection.js';
 import {
-  type EventPublisher,
+  type Body,
   type Executable,
   generatedUseCase,
   operationBody,
@@ -77,6 +78,14 @@ import {
   maskedCollections,
   maskPlan,
 } from './mask.js';
+import {
+  committed,
+  type Delivery,
+  type EventPublisher,
+  type EventsPort,
+  Outbox,
+  outboxCollection,
+} from './outbox.js';
 import {
   expansionOf,
   populateInput,
@@ -413,32 +422,43 @@ type ExposedCheck<C extends AnyCollection, O, A extends Action> = [
       readonly '~error': `${C['slug']} overrides "${Unexposed<O, A>}", which its operations do not expose`;
     };
 
-// Each event of `Col` that `P.publish` does not take, by token.
-type Refused<Col extends AnyCollection, P extends EventPublisher> = {
-  [K in keyof Col['events']]: [Instance<Col['events'][K]>] extends [
-    Parameters<P['publish']>[0],
-  ]
+// The events `P` takes. For a union it is what every member takes, as the
+// parameter of a call to either one is, so a member that takes an event
+// cannot hide one that refuses it.
+type EventOf<P extends EventsPort> = (
+  P extends Outbox<infer C>
+    ? (event: Instance<C['events'][keyof C['events']]>) => void
+    : P extends EventPublisher
+      ? (event: Parameters<P['publish']>[0]) => void
+      : never
+) extends (event: infer Taken) => void
+  ? Taken
+  : never;
+
+// Each event of `Col` that is not in `Taken`, by token.
+type Refused<Col extends AnyCollection, Taken> = {
+  [K in keyof Col['events']]: [Instance<Col['events'][K]>] extends [Taken]
     ? never
     : Instance<Col['events'][K]> extends { readonly token: infer T }
       ? T
       : never;
 }[keyof Col['events']];
 
-// Each event of every collection in `E` that `P.publish` does not take.
-type RefusedBy<E extends Entries, P extends EventPublisher> = {
-  [S in keyof E]: Refused<E[S]['collection'], P>;
+// Each event of every collection in `E` that is not in `Taken`.
+type RefusedBy<E extends Entries, Taken> = {
+  [S in keyof E]: Refused<E[S]['collection'], Taken>;
 }[keyof E];
 
 // Checked as a tuple, not through `P extends { publish(...) }`: publish is
 // usually a method, and a method's parameter is bivariant, so a publisher of
 // another catalog's events would pass. A rejected publisher adds a key it
 // lacks, so the error names each token.
-type EventsCheck<E extends Entries, P extends EventPublisher> = [
-  RefusedBy<E, P>,
+type EventsCheck<E extends Entries, P extends EventsPort> = [
+  RefusedBy<E, EventOf<P>>,
 ] extends [never]
   ? unknown
   : {
-      readonly '~error': `the events publisher does not take "${RefusedBy<E, P> & string}"`;
+      readonly '~error': `the events publisher does not take "${RefusedBy<E, EventOf<P>> & string}"`;
     };
 
 // A rejected map adds a key it lacks, so the error names the code.
@@ -825,15 +845,28 @@ type Generated<in out E extends Entries, in Ctx> = {
  * What an instance factory receives: what exists before the use cases. The
  * overrides factory also receives the generated operations it may call.
  */
-type Wiring<E extends Entries, Kind, Ctx> = Kind extends 'overrides'
+type Wiring<
+  E extends Entries,
+  Kind,
+  P extends EventsPort,
+  Ctx,
+> = Kind extends 'overrides'
   ? {
       readonly repos: Repos<E>;
-      readonly transaction: Transaction<Repos<E>, Generated<E, Ctx>>;
+      readonly transaction: Transaction<
+        Repos<E>,
+        Generated<E, Ctx>,
+        EventOf<P>
+      >;
       readonly generated: Generated<E, Ctx>;
     }
   : {
       readonly repos: Repos<E>;
-      readonly transaction: Transaction<Repos<E>>;
+      readonly transaction: Transaction<
+        Repos<E>,
+        Record<never, never>,
+        EventOf<P>
+      >;
     };
 
 /**
@@ -841,22 +874,25 @@ type Wiring<E extends Entries, Kind, Ctx> = Kind extends 'overrides'
  * per attached class, by slug and name. Required when a collection declared
  * that kind.
  */
-type Factory<E extends Entries, Kind extends 'methods' | 'overrides', Ctx> = [
-  keyof Instances<E, Kind, Ctx>,
-] extends [never]
+type Factory<
+  E extends Entries,
+  Kind extends 'methods' | 'overrides',
+  P extends EventsPort,
+  Ctx,
+> = [keyof Instances<E, Kind, Ctx>] extends [never]
   ? {
       readonly [K in Kind]?: (
-        wiring: Wiring<E, Kind, Ctx>,
+        wiring: Wiring<E, Kind, P, Ctx>,
       ) => Record<never, never>;
     }
   : {
       readonly [K in Kind]: (
-        wiring: Wiring<E, Kind, Ctx>,
+        wiring: Wiring<E, Kind, P, Ctx>,
       ) => Instances<E, Kind, Ctx>;
     };
 
 /** What `build()` takes: the ports, and the method and override instances. */
-type BuildOptions<E extends Entries, P extends EventPublisher, Actor, Ctx> = {
+type BuildOptions<E extends Entries, P extends EventsPort, Actor, Ctx> = {
   /**
    * Where every collection's documents live. A ref to a slug the definition
    * lacks is reported here, because the store is what every ref needs.
@@ -868,13 +904,15 @@ type BuildOptions<E extends Entries, P extends EventPublisher, Actor, Ctx> = {
    */
   readonly access?: Access<Actor>;
   /**
-   * The app's domain event publisher. Generated writes publish each
-   * collection's events through it. An app with no subscribers passes one
-   * that does nothing.
+   * The app's domain event publisher, or `outbox(DomainEvents)`. Generated
+   * writes publish each collection's events through a publisher once they
+   * commit. With an outbox, each write stores its events in its own
+   * transaction, and a relay publishes them. An app with no subscribers
+   * passes a publisher that does nothing.
    */
   readonly events: P & EventsCheck<E, P>;
-} & Factory<E, 'methods', Ctx> &
-  Factory<E, 'overrides', Ctx>;
+} & Factory<E, 'methods', P, Ctx> &
+  Factory<E, 'overrides', P, Ctx>;
 
 /**
  * A generated use case as a direct caller sees it. Its `execute` parses its
@@ -984,18 +1022,24 @@ type ClientError = {
 };
 
 /** What `build()` returns. */
-type Built<E extends Entries, D extends ErrorMap, Actor> = {
+type Built<
+  E extends Entries,
+  D extends ErrorMap,
+  P extends EventsPort,
+  Actor,
+> = {
   readonly app: ImplementedRouter<Contract<E, D>, CallContext<Actor>>;
   readonly useCases: UseCases<E, FamilyContext<Actor>>;
   readonly repos: Repos<E>;
-  /** Runs work on the repos as one store transaction. */
-  readonly transaction: Transaction<Repos<E>>;
+  /** Runs work on the repos, and its events, as one store transaction. */
+  readonly transaction: Transaction<Repos<E>, Record<never, never>, EventOf<P>>;
   readonly onError: typeof unexpectedErrors;
   readonly clientError: ClientError;
   /**
    * Creates the indexes each collection declares, collection by collection
-   * in definition order, and never drops one. Await it after the store has
-   * started and before serving.
+   * in definition order, and never drops one. With an outbox, it first
+   * creates the outbox's. Await it after the store has started and before
+   * serving.
    */
   readonly ensure: () => Promise<void>;
   /**
@@ -1064,7 +1108,11 @@ type FactoryFn<Actor, W> = {
 /** What the methods factory receives, as the implementation builds it. */
 type RuntimeWiring = {
   readonly repos: Readonly<Record<string, Repo<AnyCollection>>>;
-  readonly transaction: Transaction<RuntimeWiring['repos']>;
+  readonly transaction: Transaction<
+    RuntimeWiring['repos'],
+    Record<never, never>,
+    object
+  >;
 };
 
 /** Each overridden body, by slug, as the implementation builds them. */
@@ -1074,7 +1122,11 @@ type RuntimeGenerated = Readonly<
 
 /** What the overrides factory receives: also each overridden body. */
 type RuntimeOverrideWiring = RuntimeWiring & {
-  readonly transaction: Transaction<RuntimeWiring['repos'], RuntimeGenerated>;
+  readonly transaction: Transaction<
+    RuntimeWiring['repos'],
+    RuntimeGenerated,
+    object
+  >;
   readonly generated: RuntimeGenerated;
 };
 
@@ -1165,6 +1217,13 @@ export class Framework<
     }
     const relations = Object.entries(collection.relations);
     const joins = relations.map(([, relation]) => relation.through);
+    for (const { slug } of [collection, ...joins]) {
+      if (slug.startsWith('_')) {
+        throw new Error(
+          `Lattice: "${slug}" starts with "_", which Lattice keeps for its own collections`,
+        );
+      }
+    }
     for (const join of joins) {
       if (
         join.slug === slug ||
@@ -1373,12 +1432,12 @@ export class Framework<
    * precise types; the implementation works on the runtime shape, which a
    * loop over collections cannot express as a mapped type.
    */
-  build<P extends EventPublisher>(
+  build<P extends EventsPort>(
     options: BuildOptions<E, P, Actor, FamilyContext<Actor>>,
-  ): Built<E, D, Actor>;
+  ): Built<E, D, P, Actor>;
   build(options: {
     readonly store: CollectionStore;
-    readonly events: EventPublisher;
+    readonly events: EventsPort;
     readonly access?: Access<Actor>;
     readonly methods?: FactoryFn<Actor, RuntimeWiring>;
     readonly overrides?: FactoryFn<Actor, RuntimeOverrideWiring>;
@@ -1422,8 +1481,6 @@ export class Framework<
         ]),
       );
     const repos = reposOf(store);
-    const transaction: RuntimeWiring['transaction'] = (work) =>
-      store.transaction((tx) => work(reposOf(tx), {}));
     type Ctx = FamilyContext<Actor>;
     // Every generated operation, with its body and the class that overrides
     // it, if any: a generated use case runs the body, and an override may
@@ -1444,7 +1501,7 @@ export class Framework<
         return {
           action,
           input: ops[action].input.extend(populate.shape),
-          bodyOn: (on: CollectionStore, publisher: EventPublisher) =>
+          bodyOn: (on: CollectionStore, publisher: Delivery) =>
             operationBody(
               this.family,
               on,
@@ -1470,7 +1527,7 @@ export class Framework<
           relation,
           ops: relationOpsOf(entry.operations).map((op) => ({
             op,
-            bodyOn: (on: CollectionStore, publisher: EventPublisher) =>
+            bodyOn: (on: CollectionStore, publisher: Delivery) =>
               relationBody(
                 this.family,
                 on,
@@ -1487,11 +1544,12 @@ export class Framework<
       });
       return [{ entry, ops, operationsOf, relations }];
     });
-    // Only the overridden operations' bodies, on a store and a publisher:
-    // what each override may call.
+    // Only the overridden operations' bodies, on a store and its events:
+    // what each override may call. A transaction tracks each call.
     const generatedOn = (
       on: CollectionStore,
-      publisher: EventPublisher,
+      publisher: Delivery,
+      tracked: (body: Body<Ctx>) => Body<Ctx> = (body) => body,
     ): RuntimeGenerated =>
       Object.fromEntries(
         slices.flatMap(({ entry, operationsOf, relations }) => {
@@ -1499,7 +1557,10 @@ export class Framework<
             ...Object.fromEntries(
               operationsOf
                 .filter(({ override }) => override !== undefined)
-                .map(({ action, bodyOn }) => [action, bodyOn(on, publisher)]),
+                .map(({ action, bodyOn }) => [
+                  action,
+                  tracked(bodyOn(on, publisher)),
+                ]),
             ),
             ...Object.fromEntries(
               relations.flatMap(({ name, ops }) => {
@@ -1514,7 +1575,7 @@ export class Framework<
                         Object.fromEntries(
                           overridden.map(({ op, bodyOn }) => [
                             op,
-                            bodyOn(on, publisher),
+                            tracked(bodyOn(on, publisher)),
                           ]),
                         ),
                       ],
@@ -1527,24 +1588,38 @@ export class Framework<
             : [[entry.collection.slug, declared]];
         }),
       );
-    // The generated bodies inside a transaction hold their events until the
-    // commit, as a generated delete does (0028). The store may run `work`
-    // again, so each attempt starts with no events held.
-    const overrideTransaction: RuntimeOverrideWiring['transaction'] = async (
-      work,
-    ) => {
-      const { value, owed } = await store.transaction(async (tx) => {
-        const owed: object[] = [];
-        const held: EventPublisher = {
-          publish: async (event) => {
-            owed.push(event);
-          },
-        };
-        return { value: await work(reposOf(tx), generatedOn(tx, held)), owed };
-      });
-      for (const event of owed) await events.publish(event);
-      return value;
-    };
+    // Everything a transaction's work publishes is held, in the order the
+    // calls finish: its own events, and the ones its generated bodies owe.
+    const transactionWith =
+      <G>(
+        generated: (
+          on: CollectionStore,
+          attempt: Attempt,
+          tracked: (body: Body<Ctx>) => Body<Ctx>,
+        ) => G,
+      ): Transaction<RuntimeWiring['repos'], G, object> =>
+      (work) =>
+        committed(store, events, true, (tx) => {
+          const attempt = new Attempt(tx);
+          return attempt.run(() =>
+            work({
+              repos: reposOf(attempt.store),
+              generated: generated(
+                tx,
+                attempt,
+                (body) =>
+                  (...args) =>
+                    attempt.track(() => body(...args)),
+              ),
+              events: { publish: (event) => attempt.publish(event) },
+            }),
+          );
+        });
+    const transaction: RuntimeWiring['transaction'] = transactionWith(
+      () => ({}),
+    );
+    const overrideTransaction: RuntimeOverrideWiring['transaction'] =
+      transactionWith(generatedOn);
     const methodInstances = options.methods?.({ repos, transaction });
     const overrideInstances = options.overrides?.({
       repos,
@@ -1735,6 +1810,13 @@ export class Framework<
       onError: unexpectedErrors,
       clientError,
       ensure: async () => {
+        if (events instanceof Outbox) {
+          // A relay reads the new rows, which have no retryAt, in order, and
+          // apart from them the rows whose retry is due. This serves both.
+          await store.ensure(outboxCollection, [
+            { fields: { retryAt: 1, createdAt: 1, position: 1 } },
+          ]);
+        }
         for (const { collection } of this.entries) {
           if (collection.indexes.length === 0) continue;
           await store.ensure(collection.slug, collection.indexes);

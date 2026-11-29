@@ -1,7 +1,7 @@
 import type { Logger } from '@hexok/logger';
 import type { ClientSession, Db } from 'mongodb';
+import { type Lock, leaseLock } from './lease.js';
 import { MigrationError } from './migration-error.js';
-import { leaseLock, type MigrationLock } from './migration-lock.js';
 import { connectionOf, type MongoStore } from './mongo-store.js';
 
 /** What a migration's `up` receives. */
@@ -108,9 +108,13 @@ export async function migrate(
   const { client, db } = connectionOf(store);
   const { logger } = options;
   checkList(migrations);
-  const lock: MigrationLock = leaseLock(db, {
+  const waitMs = options.lock?.waitMs ?? 600_000;
+  const lock: Lock = leaseLock(db, {
+    collection: '_migrations_lock',
+    id: 'migrations',
     ttlMs: options.lock?.ttlMs ?? 60_000,
-    waitMs: options.lock?.waitMs ?? 600_000,
+    deadline: { waitMs, error: () => MigrationError.LockTimeout({ waitMs }) },
+    lost: () => MigrationError.LockLost(),
     onWait: (heldSince) =>
       logger.info('migrations waiting for lock', {
         ...(heldSince === undefined
@@ -118,9 +122,16 @@ export async function migrate(
           : { heldSince: heldSince.toISOString() }),
       }),
   });
-  const records = db.collection<MigrationRecord>('_migrations');
+  // Whatever the app's client does: a record read from a secondary can be
+  // missing, and one a failover undoes is missing from then on. Either way
+  // its migration would run again.
+  const records = db.collection<MigrationRecord>('_migrations', {
+    readConcern: { level: 'majority' },
+    readPreference: 'primary',
+    writeConcern: { w: 'majority' },
+  });
 
-  return lock.run(async (signal) => {
+  return lock.run(async ({ signal, held }) => {
     const recorded = await records.find().sort({ _id: 1 }).toArray();
     checkRecords(migrations, recorded);
     const pending = migrations.slice(recorded.length);
@@ -135,7 +146,7 @@ export async function migrate(
 
     const ran: Ran[] = [];
     for (const migration of pending) {
-      if (signal.aborted) throw MigrationError.LockLost();
+      if (!held()) throw MigrationError.LockLost();
       const { id, name } = migration;
       const context = { db, signal, logger: logger.child({ id, name }) };
       const started = performance.now();
@@ -148,17 +159,23 @@ export async function migrate(
       try {
         if (migration.transaction === true) {
           await client.withSession((session) =>
-            session.withTransaction(async () => {
-              await migration.up({ ...context, session });
-              if (signal.aborted) throw MigrationError.LockLost();
-              await records.insertOne(record(since(started)), { session });
-            }),
+            session.withTransaction(
+              async () => {
+                // The driver may run this again, after the lock was lost.
+                if (!held()) throw MigrationError.LockLost();
+                await migration.up({ ...context, session });
+                if (!held()) throw MigrationError.LockLost();
+                await records.insertOne(record(since(started)), { session });
+              },
+              // MongoDB refuses a transaction's reads on a secondary.
+              { readPreference: 'primary', writeConcern: { w: 'majority' } },
+            ),
           );
         } else {
           await migration.up(context);
           // The lock was lost while it ran: another process may run it
           // too, so it is not recorded here. up is safe to re-run.
-          if (signal.aborted) throw MigrationError.LockLost();
+          if (!held()) throw MigrationError.LockLost();
           await records.insertOne(record(since(started)));
         }
       } catch (error) {

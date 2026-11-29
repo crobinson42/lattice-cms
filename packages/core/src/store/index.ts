@@ -4,6 +4,7 @@
  * The conformance suite is `@latticecms/core/store/conformance`.
  */
 
+export { type OutboxRow, outboxCollection } from '../outbox.js';
 export {
   after,
   cursorValues,

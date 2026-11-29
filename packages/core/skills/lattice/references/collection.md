@@ -24,7 +24,7 @@ Lattice adds `id`, `createdAt` and `updatedAt` to every document, and the tenant
 
 ## How to write one
 
-- The slug is lower snake case and plural: `deal_contacts`. It names the store collection, the contract slice and the events (`deals.created`).
+- The slug is lower snake case and plural: `deal_contacts`. It may not start with `_`, which Lattice keeps for its own collections. It names the store collection, the contract slice and the events (`deals.created`).
 - `tenant: 'organizationId'` makes the collection tenanted. Leave it out for a collection every tenant shares. Read [tenancy.md](tenancy.md).
 - `label: { singular, plural }` says how the collection reads mid-sentence, in summaries and the admin. Without it, the label comes from the slug: `deal_stages` reads "deal stage". Declare it when the singular would be wrong, as for `people`.
 - `indexes` lists the indexes `build().ensure()` creates. Name fields as stored, system and tenant fields included. A tenanted index leads with the tenant field. Lattice adds one per ref; declare the rest.
@@ -69,7 +69,8 @@ A hook normalizes what the store keeps:
 
 - A schema default, an override of create, `beforeChange` or a repo write sets one. A required one needs one of the first three when the collection exposes `create`.
 - A number that counts up in each tenant, such as a ticket's, is a server field set from `repos.<slug>.next('number', scope)`, with a unique index on the tenant field and the number. Read [override.md](override.md).
-- Every insert takes its number from `next`, in seeds, scripts and tests too. Never read the highest number and add one.
+- Every insert takes its number from `next`, in seeds, scripts and tests too. Never read the highest number and add one, and never run code that does beside code that uses `next`.
+- A new schema field is one that clients can write, unless `serverFields` lists it. Test the fields create takes, in a list written by hand: `expect(Object.keys(C.clientInput.shape)).toEqual([...])`.
 - Adding a required server field to stored documents needs a migration that fills it. Until then, the generated update of such a document fails.
 
 ## Registering it

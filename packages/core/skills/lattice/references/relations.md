@@ -38,7 +38,7 @@ Lattice has no joins. A relation is an id in one document, and population reads 
 | `cascade` | The referring documents are deleted too. A list of ids cannot cascade |
 | `nullify` | The ref is cleared. A required ref cannot nullify |
 
-- These steps skip access, stay inside the parent's tenant, and run in one store transaction. A global parent's children are found across tenants. Events publish after the commit.
+- These steps skip access, stay inside the parent's tenant, and run in one store transaction. A global parent's children are found across tenants. A publisher gets the events after the commit, and an outbox stores them in the transaction.
 - Between two tenant fields, `cascade` and `nullify` throw at `build()`, and `restrict` may count nothing. A cascade from a tenanted collection to a global one that a tenanted collection refers to throws too. See [tenancy](tenancy.md).
 - A write does not check that the referenced document exists. Deleting it is where refs are kept whole.
 - Each ref gets an index, led by the tenant field.

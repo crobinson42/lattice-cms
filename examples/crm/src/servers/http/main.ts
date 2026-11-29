@@ -1,8 +1,8 @@
 import { ConsoleLogger } from '@hexok/logger';
-import { RedisQueue } from '@hexok/queue-redis';
+import { outbox } from '@latticecms/core';
+import { DomainEvents } from '../../domain/events/domain-events.js';
 import { redisSessions } from '../../infra/auth/sessions.js';
 import { supportUserIds } from '../../infra/auth/support.js';
-import { QueueDomainEventPublisher } from '../../infra/events/queue-domain-events.js';
 import { mongoStore } from '../../infra/store.js';
 import { start } from './server.js';
 
@@ -17,18 +17,11 @@ const { sessions, store: sessionStore } = redisSessions({
   redisUrl,
   logger,
 });
-// The queue the worker consumes domain events from. This process only
-// publishes to it.
-const domainQueue = new RedisQueue({
-  redis: redisUrl,
-  keyPrefix: 'crm:domain:',
-  logger: logger.child({ component: 'domain-queue' }),
-});
 await sessionStore.start();
-await domainQueue.start();
 const running = await start({
   store,
-  events: new QueueDomainEventPublisher({ queue: domainQueue }),
+  // Stored with each write. The worker's relay sends them to its queue.
+  events: outbox(DomainEvents),
   sessions,
   support: supportUserIds(process.env),
   logger,
@@ -41,7 +34,6 @@ const running = await start({
 async function shutdown(signal: string): Promise<void> {
   logger.info('http stopping', { signal });
   await running.stop();
-  await domainQueue.stop();
   await sessionStore.stop();
 }
 process.once('SIGINT', () => void shutdown('SIGINT'));
