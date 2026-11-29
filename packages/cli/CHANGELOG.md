@@ -1,5 +1,17 @@
 # @latticecms/cli
 
+## 0.11.0
+
+### Minor Changes
+
+- [#33](https://github.com/crobinson42/lattice-cms/pull/33) [`e488cdb`](https://github.com/crobinson42/lattice-cms/commit/e488cdb64323bb3d51cb7db9ca18a8e59eae5b8a) Thanks [@crobinson42](https://github.com/crobinson42)! - Takes `@latticecms/store-mongo` 0.14, whose store calls no longer throw the driver's errors. The cli itself does not change. `lattice migrate` can still print a failed migration's error, which can quote stored data.
+
+### Patch Changes
+
+- Updated dependencies [[`51ddb21`](https://github.com/crobinson42/lattice-cms/commit/51ddb21cb552aab9edd662a10abe5e3a0faa2a7a), [`e488cdb`](https://github.com/crobinson42/lattice-cms/commit/e488cdb64323bb3d51cb7db9ca18a8e59eae5b8a)]:
+  - @latticecms/core@0.13.1
+  - @latticecms/store-mongo@0.14.0
+
 ## 0.10.0
 
 ### Minor Changes

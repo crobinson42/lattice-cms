@@ -1,5 +1,11 @@
 # @latticecms/core
 
+## 0.13.1
+
+### Patch Changes
+
+- [#33](https://github.com/crobinson42/lattice-cms/pull/33) [`51ddb21`](https://github.com/crobinson42/lattice-cms/commit/51ddb21cb552aab9edd662a10abe5e3a0faa2a7a) Thanks [@crobinson42](https://github.com/crobinson42)! - Docs only. The `CollectionStore` docs say that an error a store throws carries no stored or queried value, so a store written by hand must not throw its driver's own errors. The outbox section says that payloads are stored as plain JSON, and to leave an event that carries a secret out of the outbox's catalog. Its migration steps now cover an app's own publishes, and say that `publish` can send the payload alone. They also say that the relay's `publish` gets an event's token, not its key in the catalog. If an app's topics are the keys and a token differs from its key, map it to the key, or first deploy subscribers that read both topics. Otherwise the subscribers miss those events.
+
 ## 0.13.0
 
 ### Minor Changes
