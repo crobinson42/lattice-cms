@@ -68,8 +68,8 @@ Each step ends with its tests passing, an independent review, a changeset and a 
 
 ### 6. Server-owned fields and sequences
 
-- [ ] A marker for a field that the server writes: it is in output, `Where`, `Sort` and repo writes, and never in create or update input.
-- [ ] `CollectionStore.next(sequence, scope)`: MongoStore increments a counter document with `findOneAndUpdate`, and MemoryStore keeps a map. The conformance suite covers it. Record.
+- [x] `serverFields` lists the fields that the server writes: they are in output, `Where`, `Sort` and repo writes, and never in create or update input. `C.clientInput` is create's input, and the generated create takes server values as a third argument.
+- [x] `CollectionStore.next(sequence, tenantId?)`, and `Repo.next(field, scope)` over it: MongoStore increments a counter document with `findOneAndUpdate`, and MemoryStore keeps a map. The conformance suite covers it. Record: [0049](../decisions/0049-server-fields-are-listed-and-numbered-by-the-store.md).
 
 ### 7. The outbox **Checkpoint**
 
@@ -85,6 +85,7 @@ Each step ends with its tests passing, an independent review, a changeset and a 
 Recorded, not scheduled:
 
 - The CLI in a split monorepo: config paths that point at sibling workspace packages, so `lattice collection` can scaffold when collections and composition live in different packages.
+- One rule for a nested `undefined` in a write, the same on both stores. It needs a record. See Discoveries for what does not work.
 - A definition-time error when a slug collides with a reserved top-level router key.
 - An upsert on repos, if insert-then-update on `CONFLICT` proves awkward. Inside a MongoDB transaction, insert-then-update does not work: a duplicate key aborts the transaction.
 - A `prepare(data)` that parses, applies defaults and runs `beforeChange` without writing. Declined for now: seeding through the generated create covers StaffDuty. Reconsider when a second app needs a hooked document with no generated operation.
@@ -92,6 +93,9 @@ Recorded, not scheduled:
 ## Discoveries
 
 - With `operations` left out, a built app's inferred type names `Action`, so an app that emits declarations did not build (TS2883) until core exported it. Core's own checks did not see it, and only the crm's `tsc -b` did. The crm's `type-check` skips declaration emit. A type that `.collection()` puts in its result must be exported, as `GroupableField` is.
+- The Mongo driver stores an `undefined` as `null`, nested ones too, and `MemoryStore` keeps it. A nested optional key stored that way fails the next generated update. Leaving the key out is not the fix: a required `z.unknown()` takes `undefined` and refuses a missing key, so review found documents that could be written and never updated. Do not use the driver's `ignoreUndefined` either: on a call with a filter, an undefined condition would match every document.
+- Parsing parsed data can change it, with `.overwrite()`. Review found that a parse inside `ctx.access.scope` let access approve a value that create did not store. Parse once, and give access the data that will be written.
+- A fixture that inserts `number: 1` itself does not move the counter, so the first create through the app takes 1 too, and the unique index refuses it. The crm's admin browser test hit this, and its fixture now takes its number from `next`.
 - `vitest -u <path>` takes the path as the value of `-u`, so it updates nothing in that file. Put `--update` last.
 - With two tenant fields, the parent's tenant clause matches no child when the ids are of different kinds, so `cascade` would leave orphans with no error. Dropping the clause was worse: review deleted another tenant's rows in an app with two names for one kind of tenant. `cascade` and `nullify` between two fields now throw at `build()` (0047).
 - A tenanted row stored without its tenant dropped the clause for its own children, so a cascade from a global parent could reach every tenant's rows below it. The delete now fails if a tenanted collection refers to that row's collection.
