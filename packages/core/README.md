@@ -1621,17 +1621,20 @@ const { app, ensure } = createApp({ store, events: outbox(DomainEvents) });
 - **Order is approximate.** Retries, clocks and queue consumers can each change it. A handler that keeps a projection reads its source row again, or compares versions. It does not rely on the order events arrive in.
 - **Each generated write runs in a transaction**, with one insert for each event. Writers that compete for one document may be retried by the driver. For an operation called on its own, access, hooks and update's first read stay outside, so a retry does not repeat them.
 - **An event that cannot be stored fails the call and rolls back its write**: one that is not in the catalog, or whose payload `JSON.stringify` refuses, such as one with a bigint. On a standalone MongoDB the write stays. Any other value is stored as JSON writes it: a `Date` becomes a string, `NaN` becomes `null`, and a `Map` becomes `{}`. A row must fit in MongoDB's 16 MB, and an update event holds both `doc` and `previous`.
+- **Payloads are stored as plain JSON** until a relay publishes them, and the relay passes them to `publish` as they are. Encryption in the app's publisher does not apply: the outbox does not use that publisher. A deleted row can still be in the database's backups. Collection events carry whole rows, and an `updated` event the previous one too, so `_outbox` holds copies of those fields.
+- **Leave an event that carries a secret, such as a token, out of the outbox's catalog.** Then `events.publish` refuses it at compile time. If one gets past that, `publish` resolves, and the transaction rejects when `work` ends, as for any event that cannot be stored. Publish it directly after `transaction` returns, and accept that a crash can lose it. This works only for an app's own events. The catalog must take every collection's, so a secret in a collection's row cannot be kept out this way.
 - `ensure()` also creates the outbox's index. Run it before the first write.
 - Rows are in `_outbox`, a collection with no repo, procedures or access rules.
 
 To move an app from a publisher to an outbox:
 
-1. If the relay will send the id, as the crm's does with `{ id, payload }`, deploy subscribers that read both that and the payload alone.
+1. Choose what the relay's `publish` sends. With the payload alone, the subscribers need no change if `publish` keeps the app's topics and its encoding, with any encryption; they just do not see the id. It gets an event's `token`, not its key in the catalog. If the topics are the keys, map each token to its key, or first deploy subscribers that read both topics. The payload has already been JSON, so a `Date` is a string: an encoding that keeps dates needs a change too. To send the id too, as the crm does with `{ id, payload }`, first deploy subscribers that read both that and the payload alone.
 2. Run `ensure()` from a build that uses the outbox, before any write uses it.
 3. Start the relay.
-4. Switch `events` to the outbox.
+4. Switch `events` to the outbox. This moves generated writes, and what a `transaction` already publishes through its `events`.
+5. Move the app's other publishes. A method that publishes after `transaction` returns keeps the gap. Publish inside `work`, with `events.publish`, name the events in `Transaction<R, G, E>`, and remove the later publish, or the event is sent twice.
 
-To go back, switch `events` to the publisher. Keep the relay and those subscribers running until `_outbox` is empty and the queue holds no message with an id.
+To go back, switch `events` to the publisher. Keep the relay running until `_outbox` is empty. If it sent the id, or used new topics, keep the subscribers that read both until the queue holds no message with an id or on a new topic.
 
 ### `CollectionStore` and `MemoryStore`
 
