@@ -80,8 +80,8 @@ describe('build().ensure() on MongoStore', () => {
       expect(error).toBeInstanceOf(Error);
       expect(error).toMatchObject({
         message: `MongoStore: "accounts" has an index "${name}" that differs from the declared one on ${Object.keys(index.fields).join(', ')}. Changing an index is a migration: drop it in one, since migrations run before ensure().`,
-        cause: { code: 86 },
       });
+      expect(error).not.toHaveProperty('cause');
     }
 
     await raw.close();

@@ -63,5 +63,6 @@ These are not decided yet. Treat them as context, not rules.
 | [0048](0048-a-collection-lists-the-operations-it-exposes.md) | A collection lists the generated operations it exposes | default | An app needs a relation's `list` without `get`, or its `set` without `update`. Or an app needs an operation on one surface, such as `/rpc`, and off another. |
 | [0049](0049-server-fields-are-listed-and-numbered-by-the-store.md) | Server fields are a list, and the store counts their numbers | default | An update override must set a server field and keep the generated update. Or an app needs a sequence that is not a field, such as one number across two collections. |
 | [0050](0050-events-can-be-stored-in-an-outbox-with-the-write.md) | Events can be stored in an outbox with the write | default | One relay cannot keep up, an app needs events in order, a collection lives in another store than one that a transaction writes, or apps compose use cases that each open a transaction. |
+| [0051](0051-store-errors-carry-no-values.md) | Store errors carry no values | default | The driver can leave values out of its errors, or an app must handle a driver error by more than its name, code and labels. |
 
 2 superseded records are history and not listed. Do not follow them.

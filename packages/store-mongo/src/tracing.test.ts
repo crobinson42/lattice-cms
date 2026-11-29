@@ -1,3 +1,6 @@
+import { inspect } from 'node:util';
+import { MemoryLogger } from '@hexok/logger';
+import { collection, family, framework } from '@latticecms/core';
 import { context, SpanKind, SpanStatusCode, trace } from '@opentelemetry/api';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import {
@@ -6,6 +9,8 @@ import {
   type ReadableSpan,
   SimpleSpanProcessor,
 } from '@opentelemetry/sdk-trace-base';
+import { createLocalClient } from '@ts-pf/server';
+import { Collection, MongoServerError } from 'mongodb';
 import {
   afterAll,
   afterEach,
@@ -14,7 +19,9 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from 'vitest';
+import { z } from 'zod';
 import { MongoStore } from './index.js';
 import { databases } from './test/databases.js';
 
@@ -49,6 +56,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await store.stop();
   await dbs.drop(database);
 });
@@ -169,5 +177,53 @@ describe('MongoStore spans', () => {
     expect(failed.attributes['error.type']).toBe('CONFLICT');
     expect(failed.events).toEqual([]);
     expect(reveals(recordedValues([failed]), 'secret-title')).toBe(false);
+  });
+
+  it('give a failed driver call an error line and failed spans, with no values', async () => {
+    const secret = 'made-up-secret';
+    const Deals = collection('deals', {
+      schema: z.object({ title: z.string() }),
+    });
+    const AppUseCase = family({
+      actor: z.object({ userId: z.string() }),
+      actorId: (actor) => actor.userId,
+    });
+    const { app } = framework({ family: AppUseCase })
+      .collection(Deals, { access: { create: () => true } })
+      .build({ store, events: { publish: async (_event: object) => {} } });
+    const logger = new MemoryLogger();
+    vi.spyOn(Collection.prototype, 'insertOne').mockRejectedValueOnce(
+      new MongoServerError({
+        message: `failed on "${secret}"`,
+        code: 8000,
+        errInfo: { value: secret },
+      }),
+    );
+
+    await expect(
+      createLocalClient(app, {
+        context: { actor: { userId: 'u1' }, logger },
+      }).deals.create({ title: 'a deal' }),
+    ).rejects.toThrow();
+
+    const errors = logger.records.filter(({ level }) => level === 'error');
+    expect(errors.length).toBeGreaterThan(0);
+    expect(inspect(logger.records, { depth: null })).not.toContain(secret);
+
+    const call = named('insert deals');
+    expect(call.attributes['error.type']).toBe('MongoServerError');
+    expect(call.events).toEqual([]);
+    for (const name of ['deals/create', 'deals.create']) {
+      const failed = named(name);
+      expect(failed.status.code).toBe(SpanStatusCode.ERROR);
+      expect(failed.attributes).toMatchObject({
+        'lattice.outcome': 'failed',
+        'error.type': 'MongoStoreCallError',
+      });
+      expect(failed.events.map((event) => event.name)).toEqual(['exception']);
+    }
+    expect(reveals(recordedValues(exporter.getFinishedSpans()), secret)).toBe(
+      false,
+    );
   });
 });

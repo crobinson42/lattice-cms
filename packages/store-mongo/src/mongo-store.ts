@@ -10,8 +10,13 @@ import {
   type StoredDoc,
 } from '@latticecms/core/store';
 import { Adapter } from 'hexok';
-import { type Db, MongoClient, type MongoClientOptions } from 'mongodb';
-import { MongoStoreError } from './errors.js';
+import {
+  type ClientSession,
+  type Db,
+  MongoClient,
+  type MongoClientOptions,
+} from 'mongodb';
+import { MongoStoreCallError, MongoStoreError, originalOf } from './errors.js';
 import { MongoDoc } from './mapper.js';
 import { MongoOperations } from './operations.js';
 import { traced } from './tracing.js';
@@ -224,21 +229,39 @@ export class MongoStore extends Adapter(CollectionStore) {
     // One parent span, active while the transaction runs, so each call in it
     // nests under it. The driver may run `work` again on a transient error;
     // each run's calls nest under the same span.
-    return traced(db.databaseName, 'transaction', undefined, () =>
-      client.withSession((session) =>
-        session.withTransaction(
-          () =>
-            work(
-              new TransactionStore(
-                new MongoOperations(db, this.#docs, session),
-              ),
-            ),
-          // MongoDB refuses a read in a transaction with any other, and the
-          // client's applies here unless this says so.
-          { readPreference: 'primary' },
-        ),
-      ),
-    );
+    return traced(db.databaseName, 'transaction', undefined, async () => {
+      // What `work` last threw, and what the driver got for it.
+      let failed:
+        | { readonly error: unknown; readonly given: unknown }
+        | undefined;
+      const attempt = async (session: ClientSession) => {
+        try {
+          return await work(
+            new TransactionStore(new MongoOperations(db, this.#docs, session)),
+          );
+        } catch (error) {
+          // The driver decides whether to run `work` again by its own
+          // error's class and labels.
+          const given = originalOf(error);
+          failed = { error, given };
+          throw given;
+        }
+      };
+      try {
+        return await client.withSession((session) =>
+          // MongoDB refuses a read in a transaction with any other read
+          // preference, and the client's applies here unless this says so.
+          session.withTransaction(attempt, { readPreference: 'primary' }),
+        );
+      } catch (error) {
+        // What `work` threw comes out as it was, an app's own error too.
+        if (failed !== undefined && Object.is(error, failed.given)) {
+          throw failed.error;
+        }
+        // Any other is the driver's, such as from a commit.
+        throw new MongoStoreCallError('transaction', error);
+      }
+    });
   }
 }
 

@@ -74,6 +74,15 @@ export type Index = {
 /**
  * Storage for every collection. `where` on a single-row call is the access
  * and tenant filter: a row outside it acts as missing.
+ *
+ * An error a store throws carries no stored or queried value, in its message,
+ * its stack, its `cause` or any other property: Lattice records it on spans,
+ * and it reaches the app's logs. Only a `LatticeError` may, with what its
+ * `data` declares, such as a CONFLICT's document id. A database driver's own
+ * error often quotes a value, so a store throws its own in its place. That
+ * is a plain `Error`, because a hexok catalog error is logged as a refusal,
+ * not a failure. A driver that decides from its own error whether to run a
+ * transaction again must still get that error.
  */
 export abstract class CollectionStore extends Port('CollectionStore') {
   /**

@@ -1,5 +1,6 @@
 import type { AnyWhere, FieldOps, Order } from '@latticecms/core/store';
 import type { Document } from 'mongodb';
+import { OwnError } from './errors.js';
 
 /** The Mongo field that holds a Lattice field: `id` is kept in `_id`. */
 export function mongoField(field: string): string {
@@ -64,7 +65,7 @@ function conditions(ops: FieldOps): [string, unknown][] {
         out.push(value === true ? ['$ne', null] : ['$eq', null]);
         break;
       default:
-        throw new Error(`MongoStore: unknown operator "${op}"`);
+        throw new OwnError(`MongoStore: unknown operator "${op}"`);
     }
   }
   return out;
