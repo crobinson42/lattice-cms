@@ -20,7 +20,13 @@ import type {
   Db,
   Document,
 } from 'mongodb';
-import { isIndexNameTaken, isIndexUnderOtherName, writing } from './errors.js';
+import {
+  isIndexNameTaken,
+  isIndexUnderOtherName,
+  OwnError,
+  withoutValues,
+  writing,
+} from './errors.js';
 import { and, mongoField, toFilter, toSort } from './filter.js';
 import type { MongoDoc, MongoDocument } from './mapper.js';
 import { traced } from './tracing.js';
@@ -89,13 +95,18 @@ export class MongoOperations {
     return this.docs.fromModel(doc);
   }
 
-  /** `work` as one span, named by the Mongo command it runs. */
+  /**
+   * `work` as one span, named by the Mongo command it runs. Its errors carry
+   * no values.
+   */
   #traced<T>(
     operation: string,
     collection: string,
     work: () => Promise<T>,
   ): Promise<T> {
-    return traced(this.db.databaseName, operation, collection, work);
+    return traced(this.db.databaseName, operation, collection, () =>
+      withoutValues(`${operation} ${collection}`, work),
+    );
   }
 
   async ensure(collection: string, indexes: readonly Index[]): Promise<void> {
@@ -114,18 +125,26 @@ export class MongoOperations {
             direction,
           ]),
         );
-        await target.createIndex(keys, options(index)).catch((error) => {
-          if (isIndexUnderOtherName(error)) return;
-          if (!isIndexNameTaken(error)) throw error;
-          // The name MongoDB gives the keys, which the existing index holds.
-          const name = Object.entries(keys)
-            .map(([field, direction]) => `${field}_${direction}`)
-            .join('_');
-          throw new Error(
-            `MongoStore: "${collection}" has an index "${name}" that differs from the declared one on ${Object.keys(index.fields).join(', ')}. Changing an index is a migration: drop it in one, since migrations run before ensure().`,
-            { cause: error },
-          );
-        });
+        const fields = Object.keys(index.fields).join(', ');
+        // The driver's message said which index failed, so this does.
+        await withoutValues(
+          `createIndexes ${collection} (${fields})`,
+          async () => {
+            try {
+              await target.createIndex(keys, options(index));
+            } catch (error) {
+              if (isIndexUnderOtherName(error)) return;
+              if (!isIndexNameTaken(error)) throw error;
+              // The name MongoDB gives the keys, which the existing index holds.
+              const name = Object.entries(keys)
+                .map(([field, direction]) => `${field}_${direction}`)
+                .join('_');
+              throw new OwnError(
+                `MongoStore: "${collection}" has an index "${name}" that differs from the declared one on ${fields}. Changing an index is a migration: drop it in one, since migrations run before ensure().`,
+              );
+            }
+          },
+        );
       }
     });
   }
@@ -393,7 +412,7 @@ export class MongoOperations {
           { upsert: true, returnDocument: 'after', ...this.#session },
         );
       if (counter === null) {
-        throw new Error(`MongoStore: no counter for "${sequence}"`);
+        throw new OwnError(`MongoStore: no counter for "${sequence}"`);
       }
       return counter.value;
     });

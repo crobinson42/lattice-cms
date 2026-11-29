@@ -146,7 +146,8 @@ On shutdown, stop the relay first, then what `publish` uses, then the store. `st
 - **An event that already failed does not stop new ones.** Each pass reads events that never failed, oldest first, then failed ones that are due. It leaves each of the two lists at its first failure, so an outage costs about two failed calls a pass. New events that all fail do hold up the ones behind them: each pass gets past one, so about two a second by default. If each times out, it is about one every 20 seconds, because each pass also waits for a retry that times out. A retry that times out also delays new events: by up to 10 seconds, and a backlog moves at most 100 events for each such retry. Order is approximate.
 - **One relay works at a time**, under a 30-second lease in `_outbox_lock`. Run one in each worker process: the others wait. One takes over when the active relay stops, or within about 30 seconds of a crash. A relay tries to release its lease when it stops, and one it cannot release expires. A relay that loses its lease starts no more publishes, even after its process was suspended. One in progress can finish, so that event can be published twice.
 - **It reads from the primary, with read concern `majority`.** A failover cannot undo a write after its event is out. Its own writes to `_outbox` wait for a majority too, whatever write concern the app's client sets, so it does not read a row it has deleted and publish it again. Each delete waits for that write, and the relay publishes one event at a time. Writes to its lease wait for a majority too.
-- **After a database error**, it logs the error, tries to release its lease, waits a second and tries again.
+- **Payloads are not encrypted.** They are plain JSON in `_outbox`, and `publish` receives them as they are. Core's README says [what to do with an event that carries a secret](../core#an-outbox).
+- **After a database error**, it logs the error's name, tries to release its lease, waits a second and tries again.
 - **On a standalone server** it works, and warns at start: there are no transactions there, so a crash can lose an event.
 
 `build().ensure()` creates one index, `{ retryAt, createdAt, position }`, which serves both reads.
@@ -168,7 +169,7 @@ On shutdown, stop the relay first, then what `publish` uses, then the store. `st
 - Filters are combined with `$and`, never merged into one object, so a filter on `id` cannot replace the call's own id match.
 - `find` sorts by the sort keys and then `_id`, and applies the cursor as one more filter. A document with no value for a sort field comes last in either direction. Mongo already sorts a missing or null value last on a descending key, so a sort with no ascending optional key is a plain, index-served sort. When the first key is the one ascending optional key, `find` runs two queries: documents with a value, which an index on the field serves, then, only when that page is not full, documents without one. Any other ascending optional key sorts through an aggregate with a computed key, which cannot use an index for the sort.
 - A duplicate key on `insert` or `update`, from the id or a unique index, is Lattice's `CONFLICT` with `{ collection, id, fields }`: `id` is the document being written, and `fields` are the clashing index's keys from the error's `keyPattern`, with `_id` as `id`. A server that leaves `keyPattern` out, as some MongoDB-compatible services do, gives `fields: []`.
-- `ensure(collection, indexes)` creates each index with `createIndex` and never drops one. An index with `present` gets a `partialFilterExpression` that matches each listed field by `$type`, every type but null, undefined and array. On an array field, `$type` matches by element, so `[]` and `[null]` are left out. `build().ensure()` calls it for every collection that declares indexes. MongoStore never names an index, so MongoDB gives it the default name, such as `email_1`. An existing index under that name that differs throws an `Error` that names it, with the driver's error as its `cause`. An index with the declared keys and identifying options counts as ensured, under another name or with options Lattice does not declare, such as a TTL or `hidden`. An index under another name with the same keys and other options is left alone, and the declared one is created beside it. A unique index over existing duplicates throws the driver's error. Changing an index is a migration: drop the old one there, and `ensure()` creates the new one.
+- `ensure(collection, indexes)` creates each index with `createIndex` and never drops one. An index with `present` gets a `partialFilterExpression` that matches each listed field by `$type`, every type but null, undefined and array. On an array field, `$type` matches by element, so `[]` and `[null]` are left out. `build().ensure()` calls it for every collection that declares indexes. MongoStore never names an index, so MongoDB gives it the default name, such as `email_1`. An existing index under that name that differs throws an `Error` that names it. An index with the declared keys and identifying options counts as ensured, under another name or with options Lattice does not declare, such as a TTL or `hidden`. An index under another name with the same keys and other options is left alone, and the declared one is created beside it. A unique index over existing duplicates throws a [`MongoStoreCallError`](#errors) with code 11000 that names the index's fields, not the duplicate values. Changing an index is a migration: drop the old one there, and `ensure()` creates the new one.
 - `count` is `countDocuments`.
 - `countBy` is one aggregation: `$match`, a `$project` that turns the field into its keys (each distinct element of an array, or `null` for a missing value or `[]`), `$unwind`, `$group`, `$sort` by count and key, and `$limit` one past the limit, to tell whether there are more.
 - `has` is equality on the array field, which Mongo matches against any element. `nhas` is `$ne`, which matches when no element is equal, and matches a missing or null array.
@@ -221,7 +222,7 @@ At startup, start the store, then migrate, then create indexes, as in [Wiring](#
 `migrate(store, migrations, { logger, lock? })` runs each pending migration once, in order, and returns `{ ran }`: each `{ id, name, durationMs }` that ran. Each one that runs is recorded in `_migrations` with its id, name, `ranAt` and `durationMs`, and logs one line with `id`, `name` and `durationMs`. When nothing is pending, it logs `migrations up to date`.
 
 - **The list is checked first.** Ids run 1, 2, 3 … in list order. A gap, a duplicate, a recorded migration missing from the list, or a recorded one with another name throws a `MigrationError` (`Gap`, `Duplicate`, `Unknown`, `Renamed`) before any migration runs. File names such as `0002-rename-stage.ts` are a convention; the runner reads `id` and `name`.
-- **A failure stops the run.** The migration is not recorded, its error passes through after one error log line, and the next run starts again at that migration. So write `up` to be safe to run twice. Filter on what is not done yet, as the CRM's backfill does with `archived: { $exists: false }`.
+- **A failure stops the run.** The migration is not recorded, its error passes through after one error log line, and the next run starts again at that migration. `up` uses the raw database, so that error can be the driver's own and quote stored data. It can appear wherever the error is printed: that log line, and an app's own, such as `console.error` at startup. So write `up` to be safe to run twice. Filter on what is not done yet, as the CRM's backfill does with `archived: { $exists: false }`.
 
 - **Transactions are opt-in.** With `transaction: true`, `up` gets a `session`, and its writes and its record commit together or not at all. Pass `{ session }` to every write. It reads from the primary and commits with write concern `majority`, whatever the client sets. It needs a replica set, or the run throws `NoTransactions` before anything runs. A long migration can exceed Mongo's transaction limits, which is why it is not the default. The driver may run a transaction's callback again on a transient error, which `up` handles, since it is safe to re-run.
 - **Records are read and written on the primary, with a majority**, whatever the client sets. With a stale record, or one that a failover undid, a migration would run again.
@@ -247,7 +248,7 @@ Each store call is one OpenTelemetry client span, a child of the active span, th
 - Attributes: `db.system.name` (`mongodb`), `db.namespace` (the database), `db.operation.name` and `db.collection.name`.
 - A transaction is one `transaction` span, and the calls in it are its children.
 - Migrations and the outbox relay use the driver directly, so their own calls make no spans.
-- A failed call sets status ERROR and `error.type`: Lattice's code, such as `CONFLICT`, or the error's name. It records no exception event, since a driver's message can quote a document's values, such as a duplicate key.
+- A failed call sets status ERROR and `error.type`: Lattice's code, such as `CONFLICT`, the driver's error's name, such as `MongoServerError`, or, when an app's own error ends a transaction, that error's name. It records no exception event. The use case and procedure spans above it do, with the [`MongoStoreCallError`](#errors), so their `error.type` is that name.
 - There is no `db.query.text`. A Mongo filter has no parameters, so its text would carry the values it matches.
 
 ## Errors
@@ -255,12 +256,26 @@ Each store call is one OpenTelemetry client span, a child of the active span, th
 | Error | Code | When |
 | --- | --- | --- |
 | `LatticeError` | `CONFLICT` | A duplicate key on `insert` or `update`, from the id or a unique index. `data` is `{ collection, id, fields }`: the document being written and the clashing index's fields, or `[]` when the error has no `keyPattern`. The driver's message is never parsed or sent |
+| `MongoStoreCallError` | the driver's, such as 11000 | Any other call that fails in the driver. See below |
 | `MongoStoreError` | `NotStarted`, `Starting`, `Stopped` | A call before `start()`, during it, or after `stop()`. Fix the call order; do not retry |
 | `MigrationError` | `Gap`, `Duplicate`, `Unknown`, `Renamed` | The migration list does not match itself or what ran. Thrown before any migration runs |
 | `MigrationError` | `NoTransactions` | A migration asks for a transaction on a deployment without them. Thrown before any migration runs |
 | `MigrationError` | `LockTimeout`, `LockLost` | Another process held the lock past `waitMs`, or the lease was lost while a migration ran |
 
-Each is a hexok `Errors` catalog, so `MongoStoreError.is(error)` and `error.code` narrow it. Anything else, such as a network error, passes through from the driver.
+Each but `MongoStoreCallError` is a hexok `Errors` catalog, so `MongoStoreError.is(error)` and `error.code` narrow it.
+
+**A `MongoStoreCallError` carries no stored or queried value.** A driver's error can quote a document or a filter in its message, its stack and its `errorResponse`, and an error reaches logs and spans. So the store's calls never throw it, `ensure()` and `transaction` included. They throw this instead:
+
+```
+MongoStoreCallError: MongoStore: insert users failed with MongoServerError (121). The driver's message is left out, because it can quote stored or queried values.
+```
+
+- The message has the Mongo command, the collection, and the driver's error name and code, if it has one. An error that is not the driver's or BSON's is `TypeError`, `RangeError` or `Error`, with no code. For `ensure()`, it has the index's fields too. For a commit, it says `transaction`. For code 171, it says `cannot index parallel arrays`, as `MemoryStore` does.
+- `driverError`, `code` and `errorLabels` are properties. There is no `cause` and no `errorResponse`.
+- It is an ordinary `Error`, so a failed call is logged as an error and fails its spans, where a catalog error is a refusal. The class is not exported. Check `error.name === 'MongoStoreCallError'`.
+- In a transaction, `work` sees the `MongoStoreCallError`. When `work` throws that same error, the driver gets its own, so it retries as it would without Lattice. It does not retry for another error made from it, or for one from a second loaded copy of this package. What `work` throws comes out of `transaction` as it was, an app's own error too.
+- `start()` throws the driver's own error: it connects, and reads and writes no documents.
+- `migrate()` and a migration's `up` do too. See [Migrations](#migrations).
 
 ## Known differences from `MemoryStore`
 
@@ -271,4 +286,4 @@ Both follow MongoDB's null and missing rules, and both pass the same conformance
 
 ## Tests
 
-The package's tests run on [mongodb-memory-server](https://github.com/typegoose/mongodb-memory-server): one single-node replica set and one standalone server per run, started in vitest's `globalSetup`, and a fresh database per test. The standalone server runs the conformance cases that need no transactions. Nothing needs to be installed. The first run downloads `mongod` (about 100 MB) into `~/.cache/mongodb-binaries`, and later runs reuse it. The server version is pinned in `package.json` (`config.mongodbMemoryServer.version`), and `MONGOMS_VERSION` overrides it. Linux on musl, such as Alpine, has no `mongod` build.
+The package's tests run on [mongodb-memory-server](https://github.com/typegoose/mongodb-memory-server): one single-node replica set and one standalone server per run, started in vitest's `globalSetup`, and a fresh database per test. The standalone server runs the conformance cases that need no transactions. The lease tests measure time closely, so `vitest.config.ts` runs them after the other files. Nothing needs to be installed. The first run downloads `mongod` (about 100 MB) into `~/.cache/mongodb-binaries`, and later runs reuse it. The server version is pinned in `package.json` (`config.mongodbMemoryServer.version`), and `MONGOMS_VERSION` overrides it. Linux on musl, such as Alpine, has no `mongod` build.
