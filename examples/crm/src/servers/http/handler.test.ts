@@ -39,7 +39,7 @@ describe.each(backends)('the HTTP edge on $name', (backend) => {
     const { fetch, repos, token } = await signedIn();
     // Trusted code writes with a tenant scope it names.
     const deal = await repos.deals.insert(
-      { title: 'Big one', companyId: 'c1', amount: 1 },
+      { title: 'Big one', number: 1, companyId: 'c1', amount: 1 },
       tenancy.scope(Deals, 'o1'),
     );
 

@@ -23,9 +23,9 @@ export function createApp({ store, events }: AppPorts) {
         log: new LogActivity({ activities: repos.activities, events }),
       },
     }),
-    overrides: ({ repos, generated }) => ({
+    overrides: ({ repos, generated, transaction }) => ({
       deals: {
-        create: new CreateDeal({ create: generated.deals.create }),
+        create: new CreateDeal({ transaction }),
         update: new UpdateDeal({ update: generated.deals.update }),
         delete: new ArchiveDeal({ deals: repos.deals }),
       },

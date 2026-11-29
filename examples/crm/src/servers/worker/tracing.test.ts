@@ -85,7 +85,7 @@ describe('a handled event, traced, on MongoStore', () => {
         events: new MemoryDomainEventPublisher(),
       });
       const deal = await repos.deals.insert(
-        { title: 'Big one', companyId: 'c1', amount: 4242.5 },
+        { title: 'Big one', number: 1, companyId: 'c1', amount: 4242.5 },
         tenancy.scope(Deals, 'org-a'),
       );
       exporter.reset();

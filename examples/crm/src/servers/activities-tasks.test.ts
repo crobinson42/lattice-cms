@@ -92,9 +92,12 @@ describe.each(backends)('activities and tasks on $name', (backend) => {
       expect(await ben.activities.get({ id: activity.id })).toMatchObject({
         body: 'Left a message',
       });
-      expect(
-        await ann.activities.update({ id: activity.id, body: 'Spoke to Ada' }),
-      ).toMatchObject({ body: 'Spoke to Ada', authorId: 'u1' });
+      // authorId is not in update's input type; sent anyway, it is dropped.
+      const patch = { id: activity.id, body: 'Spoke to Ada', authorId: 'u2' };
+      expect(await ann.activities.update(patch)).toMatchObject({
+        body: 'Spoke to Ada',
+        authorId: 'u1',
+      });
       expect(await ann.activities.delete({ id: activity.id })).toMatchObject({
         id: activity.id,
       });

@@ -14,7 +14,7 @@ describe.each(backends)('deal amounts over HTTP on $name', (backend) => {
     await s.member('mia', 'org-a', 'manager');
     // A fraction: a UUID or hex id never holds a ".", so no id can match it.
     const deal = await s.repos.deals.insert(
-      { title: 'Big one', companyId: 'c1', amount: 4242.5 },
+      { title: 'Big one', number: 1, companyId: 'c1', amount: 4242.5 },
       tenancy.scope(Deals, 'org-a'),
     );
     const tokens = {

@@ -6,6 +6,7 @@ import { defineConfig } from 'vitest/config';
 // other MongoDB test. They run after the rest, one file at a time.
 const servers = [
   'src/infra/auth/dev-session.test.ts',
+  'src/infra/migrations/migrations.test.ts',
   'src/infra/seed/demo.test.ts',
   'src/servers/http/server.test.ts',
   'src/servers/http/tracing.test.ts',

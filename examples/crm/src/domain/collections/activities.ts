@@ -20,11 +20,13 @@ export const activityFields = z.object({
 export const Activities = collection('activities', {
   schema: activityFields
     .extend({
-      // The user who logged it. Never the client's: see activities.log.
+      // The user who logged it: see activities.log.
       authorId: z.string().min(1),
     })
     .refine(hasParent, parentRequired),
   tenant: 'organizationId',
+  // So activities.update cannot name another author.
+  serverFields: ['authorId'],
   // A parent's timeline: one organization's activities on it, newest first.
   indexes: [
     { fields: { organizationId: 1, companyId: 1, occurredAt: -1 } },

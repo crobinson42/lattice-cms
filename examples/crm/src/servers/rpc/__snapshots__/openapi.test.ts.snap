@@ -131,6 +131,7 @@ exports[`GET /openapi.json > describes the API at /rpc, shaped for codegen 1`] =
     "DealsFindInputSchema0",
     "DealsFindInputSchema0Amount",
     "DealsFindInputSchema0Archived",
+    "DealsFindInputSchema0Number",
     "DealsFindInputSchema0Stage",
     "DealsFindOutput",
     "DealsFindOutputDocsItem",

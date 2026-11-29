@@ -18,6 +18,7 @@ const fuel = {
   id: 'd1',
   organizationId: 'o1',
   title: 'Rocket fuel',
+  number: 1,
   companyId: acme,
   amount: 1200,
   stage: 'proposal' as const,

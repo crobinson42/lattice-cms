@@ -31,7 +31,7 @@ describe('a client generated from the catalog', () => {
       tenancy.scope(Companies, 'o1'),
     );
     const { id } = await setup.repos.deals.insert(
-      { title: 'Big one', companyId: company.id, amount: 4242 },
+      { title: 'Big one', number: 1, companyId: company.id, amount: 4242 },
       tenancy.scope(Deals, 'o1'),
     );
     const client = createClient<Contract>(
