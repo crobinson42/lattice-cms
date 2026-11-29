@@ -28,21 +28,23 @@ export type MongoStoreOptions = {
   readonly client?: MongoClientOptions;
 };
 
-/**
- * The started client of each store, for this package's migrations runner.
- * Not exported from the package: a store's public surface is the port,
- * `start` and `stop`.
- */
-const connections = new WeakMap<
-  MongoStore,
-  () => { readonly client: MongoClient; readonly db: Db }
->();
-
-/** The client and database of a started store, or its lifecycle error. */
-export function connectionOf(store: MongoStore): {
+/** A started store's client, and what it found when it connected. */
+type Connection = {
   readonly client: MongoClient;
   readonly db: Db;
-} {
+  /** A replica set or a mongos, which run transactions. */
+  readonly transactions: boolean;
+};
+
+/**
+ * The connection of each store, for this package's migrations runner and
+ * outbox relay. Not exported from the package: a store's public surface is
+ * the port, `start` and `stop`.
+ */
+const connections = new WeakMap<MongoStore, () => Connection>();
+
+/** The connection of a started store, or its lifecycle error. */
+export function connectionOf(store: MongoStore): Connection {
   const connection = connections.get(store);
   if (connection === undefined) throw MongoStoreError.NotStarted();
   return connection();
@@ -55,13 +57,7 @@ type State =
       readonly client: MongoClient;
       readonly ready: Promise<{ db: Db; transactions: boolean }>;
     }
-  | {
-      readonly kind: 'ready';
-      readonly client: MongoClient;
-      readonly db: Db;
-      /** A replica set or a mongos, which run transactions. */
-      readonly transactions: boolean;
-    }
+  | ({ readonly kind: 'ready' } & Connection)
   | { readonly kind: 'stopped' };
 
 /**
@@ -137,11 +133,7 @@ export class MongoStore extends Adapter(CollectionStore) {
   }
 
   /** The client and database, or the lifecycle error for a call made now. */
-  #connection(): {
-    readonly client: MongoClient;
-    readonly db: Db;
-    readonly transactions: boolean;
-  } {
+  #connection(): Connection {
     const state = this.#state;
     switch (state.kind) {
       case 'ready':
@@ -234,10 +226,16 @@ export class MongoStore extends Adapter(CollectionStore) {
     // each run's calls nest under the same span.
     return traced(db.databaseName, 'transaction', undefined, () =>
       client.withSession((session) =>
-        session.withTransaction(() =>
-          work(
-            new TransactionStore(new MongoOperations(db, this.#docs, session)),
-          ),
+        session.withTransaction(
+          () =>
+            work(
+              new TransactionStore(
+                new MongoOperations(db, this.#docs, session),
+              ),
+            ),
+          // MongoDB refuses a read in a transaction with any other, and the
+          // client's applies here unless this says so.
+          { readPreference: 'primary' },
         ),
       ),
     );

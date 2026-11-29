@@ -1,6 +1,6 @@
 # @latticecms/store-mongo
 
-The MongoDB `CollectionStore` for [`@latticecms/core`](../core). Each collection is a Mongo collection of the same name, and a document's `id` is its `_id`. Filters translate one to one into Mongo queries, and the store passes the conformance suite every Lattice store passes. It also runs the app's data migrations.
+The MongoDB `CollectionStore` for [`@latticecms/core`](../core). Each collection is a Mongo collection of the same name, and a document's `id` is its `_id`. Filters translate one to one into Mongo queries, and the store passes the conformance suite every Lattice store passes. It also runs the app's data migrations, and the relay that publishes the events an [outbox](#the-outbox-relay) stores.
 
 Status: before 1.0.
 
@@ -59,9 +59,10 @@ Start the store before the app serves traffic, and stop it after the server clos
 
 ## Transactions
 
-Lattice uses `store.transaction(work)` for a delete that cascades or nullifies refs, and for a relation's `set`.
+Lattice uses `store.transaction(work)` for a delete that cascades or nullifies refs, for a relation's `set`, and for an app's own [`transaction`](../core#transactions). With an [outbox](../core#an-outbox), it uses one for every generated write.
 
-- On a replica set or a mongos, `work` runs in one Mongo transaction, with a view of the store whose every call carries the session. It commits, or on a throw writes nothing. The driver's `withTransaction` may run `work` again on a transient error.
+- On a replica set or a mongos, `work` runs in one Mongo transaction, with a view of the store whose every call carries the session. It commits, or on a throw writes nothing. The driver's `withTransaction` may run `work` again on a transient error. Await the first call in `work` by itself: MongoDB can refuse calls that start a transaction together, such as a `Promise.all` at the top. After one call has answered, they work.
+- A transaction reads from the primary, whatever read preference the client sets, because MongoDB refuses any other there. The client's read concern still applies, and MongoDB allows only `local`, `majority` and `snapshot` in a transaction. With an outbox, a client set to `available` or `linearizable` fails every generated write. So does one with write concern `w: 0`, which the driver refuses in a transaction.
 - A standalone server has no transactions, so there `work` runs in order, on the store itself, without atomicity. Lattice's deletes write the parent last, so a failure partway leaves the parent in place, and the children already changed stay changed. Run production on a replica set; a single-node replica set is enough.
 - An index is never built inside a transaction.
 
@@ -77,7 +78,8 @@ Lattice uses `store.transaction(work)` for a delete that cascades or nullifies r
 - In a transaction, the count commits or rolls back with it. On a standalone server nothing rolls back, so an insert that fails leaves a gap.
 - A counter is one document. Transactions that count on the same one at the same time conflict, and the driver runs all but one again. So keep them short.
 - Inside a transaction, call `next` only on the repos it gives. A call on the outer repos is not part of the transaction, and it can wait for a transaction that has already counted on the same counter.
-- Do not name a collection `_sequences`, `_migrations` or `_migrations_lock`.
+- Core refuses a collection whose slug starts with `_`, so none can be `_sequences`.
+- Trying again after a `CONFLICT` cannot fix a counter that was never started: each rollback gives the number back. If old code that does not use `next` writes documents after the switch, stop writes and start the counters again. Use a new migration, because `migrate()` does not run an applied one again.
 
 `next` starts at 1 and does not look at the documents. When documents already have numbers, such as after an import, a migration starts each counter at the highest one, with no writes to the app while it runs. In `up`:
 
@@ -98,6 +100,67 @@ for await (const { _id: organizationId, value } of used) {
 ```
 
 `$max` never lowers a counter, so it is safe to run again. Every document needs a number first. The crm's [`0003-number-deals.ts`](../../examples/crm/src/infra/migrations/0003-number-deals.ts) numbers documents that have none, from the same counters.
+
+## The outbox relay
+
+With `build({ events: outbox(DomainEvents) })`, core stores each event in `_outbox`, in the write's own transaction. `OutboxRelay` publishes each one, then deletes it. Core's README says [what an outbox promises](../core#an-outbox), and how to move an app to one. The crm runs the relay in its worker:
+
+```ts
+// examples/crm/src/servers/worker/main.ts
+// Last, so each handler is already reading when an event is published.
+const relay = new OutboxRelay({
+  store,
+  publish: publishTo(domainQueue),
+  logger: logger.child({ component: 'outbox' }),
+});
+await relay.start();
+```
+
+`publish` sends one event on. Here it goes to a queue, on a topic named by the event's token, with its id beside its payload:
+
+```ts
+// examples/crm/src/infra/events/domain-event-queue.ts
+export function publishTo(
+  queue: Queue,
+): (message: OutboxMessage) => Promise<unknown> {
+  return ({ id, token, payload }) => {
+    const queued: z.input<typeof QueuedEvent> = { id, payload };
+    return queue.publish(token, queued);
+  };
+}
+```
+
+The subscriber takes the payload out again before it builds the event. See the crm's [`subscribe.ts`](../../examples/crm/src/servers/worker/subscribe.ts).
+
+`new OutboxRelay({ store, publish, logger, pollMs? })` (`OutboxRelayOptions`):
+
+- `store` is the app's `MongoStore`. Start it before the relay. `start()` rejects with `MongoStoreError` when it is not started.
+- `publish` receives an `OutboxMessage`, `{ id, token, payload, createdAt }`. `payload` is parsed from JSON and not validated, so handlers still validate it. The id is the same each time the event is published.
+- `pollMs` is how long the relay waits before it looks again, 500 by default. After a full batch of 100 it looks again at once.
+
+On shutdown, stop the relay first, then what `publish` uses, then the store. `stop()` waits for the event being published, for up to 10 seconds, and for its database calls, then tries to release the lease. With MongoDB down, those calls can take as long as the driver's own timeouts. With a primary but no majority, its writes wait for the majority with no limit, so `stop()` can outlast a deploy's grace period. `start()` returns before the relay holds the lease. One called during a `stop()` waits for it, and starts nothing if `stop()` is called again meanwhile.
+
+- **At least once.** The event stays stored until `publish` resolves. If the relay stops between that and the delete, the event is published again, with the same id.
+- **`publish` has 10 seconds.** One that takes longer counts as failed and is tried again. The call is not cancelled, so it may still arrive, as a repeat. A Redis client can hold its commands through an outage, and without the limit one call would block the relay and `stop()`.
+- **A failed event is retried forever**, after 1 second, then 2, doubling to 1 minute. Each failure logs an error. Watch for events whose `attempts` keeps growing: one that `publish` always refuses stays in `_outbox` until it succeeds or you delete it.
+- **An event that already failed does not stop new ones.** Each pass reads events that never failed, oldest first, then failed ones that are due. It leaves each of the two lists at its first failure, so an outage costs about two failed calls a pass. New events that all fail do hold up the ones behind them: each pass gets past one, so about two a second by default. If each times out, it is about one every 20 seconds, because each pass also waits for a retry that times out. A retry that times out also delays new events: by up to 10 seconds, and a backlog moves at most 100 events for each such retry. Order is approximate.
+- **One relay works at a time**, under a 30-second lease in `_outbox_lock`. Run one in each worker process: the others wait. One takes over when the active relay stops, or within about 30 seconds of a crash. A relay tries to release its lease when it stops, and one it cannot release expires. A relay that loses its lease starts no more publishes, even after its process was suspended. One in progress can finish, so that event can be published twice.
+- **It reads from the primary, with read concern `majority`.** A failover cannot undo a write after its event is out. Its own writes to `_outbox` wait for a majority too, whatever write concern the app's client sets, so it does not read a row it has deleted and publish it again. Each delete waits for that write, and the relay publishes one event at a time. Writes to its lease wait for a majority too.
+- **After a database error**, it logs the error, tries to release its lease, waits a second and tries again.
+- **On a standalone server** it works, and warns at start: there are no transactions there, so a crash can lose an event.
+
+`build().ensure()` creates one index, `{ retryAt, createdAt, position }`, which serves both reads.
+
+| Log | Level | Fields |
+| --- | --- | --- |
+| `outbox relay active` | info | |
+| `outbox relay waiting for another` | info | `heldSince`, when known |
+| `outbox relay lost its lease` | warn | |
+| `outbox relay: this MongoDB server has no transactions, so a crash can lose an event` | warn | |
+| `outbox publish`: a `publish` failed | error | `id`, `token`, `attempts`, `error` |
+| `outbox relay`: a database error | error | `error` |
+
+`error` is the error's name only, such as `TimeoutError`. A log never holds a payload or an error's message, which can quote a document.
 
 ## Queries
 
@@ -160,8 +223,9 @@ At startup, start the store, then migrate, then create indexes, as in [Wiring](#
 - **The list is checked first.** Ids run 1, 2, 3 … in list order. A gap, a duplicate, a recorded migration missing from the list, or a recorded one with another name throws a `MigrationError` (`Gap`, `Duplicate`, `Unknown`, `Renamed`) before any migration runs. File names such as `0002-rename-stage.ts` are a convention; the runner reads `id` and `name`.
 - **A failure stops the run.** The migration is not recorded, its error passes through after one error log line, and the next run starts again at that migration. So write `up` to be safe to run twice. Filter on what is not done yet, as the CRM's backfill does with `archived: { $exists: false }`.
 
-- **Transactions are opt-in.** With `transaction: true`, `up` gets a `session`, and its writes and its record commit together or not at all. Pass `{ session }` to every write. It needs a replica set, or the run throws `NoTransactions` before anything runs. A long migration can exceed Mongo's transaction limits, which is why it is not the default. The driver may run a transaction's callback again on a transient error, which `up` handles, since it is safe to re-run.
-- **One process at a time.** A lease in `_migrations_lock` keeps two processes from migrating together. It is taken on the server's clock, renewed every third of `lock.ttlMs` (60 s by default), and released by a token, so a process never releases another's lease. A lease whose holder died expires and is taken over. A second process logs `migrations waiting for lock`, waits up to `lock.waitMs` (10 minutes by default), and then finds nothing left to run; past `waitMs` it rejects with `LockTimeout`. If the lease is lost while a migration runs, `signal` aborts, and the run stops with `LockLost` without recording that migration. Pass `signal` to long loops.
+- **Transactions are opt-in.** With `transaction: true`, `up` gets a `session`, and its writes and its record commit together or not at all. Pass `{ session }` to every write. It reads from the primary and commits with write concern `majority`, whatever the client sets. It needs a replica set, or the run throws `NoTransactions` before anything runs. A long migration can exceed Mongo's transaction limits, which is why it is not the default. The driver may run a transaction's callback again on a transient error, which `up` handles, since it is safe to re-run.
+- **Records are read and written on the primary, with a majority**, whatever the client sets. With a stale record, or one that a failover undid, a migration would run again.
+- **One process at a time.** A lease in `_migrations_lock` keeps two processes from migrating together. It is taken on the server's clock, renewed every third of `lock.ttlMs` (60 s by default), and released by a token, so a process never releases another's lease. Its writes wait for a majority, whatever write concern the client sets. A process counts the lease from when it asked for it or renewed it, and stops a margin before it ends. It does not use a lease whose answer came too late. It measures time on two clocks and takes the longer, so setting the system clock back does not extend a lease. Setting it forward can end one early: a migration then stops with `LockLost`, unrecorded, and a wait can reach `waitMs` early. A lease whose holder died, or could not release it, expires and is taken over. A second process logs `migrations waiting for lock`, waits up to `lock.waitMs` (10 minutes by default), and then finds nothing left to run; past `waitMs` it rejects with `LockTimeout`. It checks `waitMs` between its database calls, so a call that stalls can make it wait longer. With a primary but no majority, `migrate()` waits for the majority with no limit, even when the client sets `w: 1`. If the lease is lost or cannot be renewed in time while a migration runs, `signal` aborts, and the run stops with `LockLost` without recording that migration. Pass `signal` to long loops. Nothing can stop an `up` that is already running: after its process was suspended past the lease, it can overlap another process's run until it sees `signal`. The run checks the lease again just before it records a migration, and before the driver runs a transaction again. This is another reason to write `up` to be safe to run twice.
 
 ### As a deploy step
 
@@ -182,6 +246,7 @@ Each store call is one OpenTelemetry client span, a child of the active span, th
 - The span is named `{operation} {collection}`, such as `find deals`, after the Mongo command the call runs: `find` (find, get, getMany), `aggregate` (count, countBy), `insert`, `findAndModify` (update, remove, next) and `createIndexes` (ensure). A `next` span's collection is `_sequences`.
 - Attributes: `db.system.name` (`mongodb`), `db.namespace` (the database), `db.operation.name` and `db.collection.name`.
 - A transaction is one `transaction` span, and the calls in it are its children.
+- Migrations and the outbox relay use the driver directly, so their own calls make no spans.
 - A failed call sets status ERROR and `error.type`: Lattice's code, such as `CONFLICT`, or the error's name. It records no exception event, since a driver's message can quote a document's values, such as a duplicate key.
 - There is no `db.query.text`. A Mongo filter has no parameters, so its text would carry the values it matches.
 

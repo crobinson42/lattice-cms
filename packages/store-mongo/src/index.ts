@@ -8,3 +8,8 @@ export {
 } from './migrate.js';
 export { MigrationError } from './migration-error.js';
 export { MongoStore, type MongoStoreOptions } from './mongo-store.js';
+export {
+  type OutboxMessage,
+  OutboxRelay,
+  type OutboxRelayOptions,
+} from './outbox-relay.js';
