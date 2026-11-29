@@ -109,7 +109,7 @@ Give the values as the generated create's third argument. This one numbers each 
     // A direct call's input is raw. Access and create get the same data.
     const data = Deals.clientInput.parse(input);
     const scope = await ctx.access.scope(Deals, 'create', data);
-    return this.deps.transaction(async ({ deals }, generated) => {
+    return this.deps.transaction(async ({ repos: { deals }, generated }) => {
       const number = await deals.next('number', scope);
       return generated.deals.create(ctx, data, { number });
     });
@@ -118,7 +118,7 @@ Give the values as the generated create's third argument. This one numbers each 
 
 - `next` returns 1, 2 and so on for each tenant. Call it on the transaction's repos, so a create that fails gives its number back.
 - Parse `input` once, with `C.clientInput`. Give the same data to `ctx.access.scope(C, 'create', data)` and to the generated create. `scope` does not parse it.
-- Build it with the overrides factory's `transaction`, whose `work` also receives `generated`.
+- Build it with the overrides factory's `transaction`, whose `work` receives `generated` with the operations the app overrides. Both it and the repos join the transaction. Never spread server values into `input`.
 
 ## An override that changes the operation
 
@@ -160,7 +160,7 @@ export class ArchiveDeal extends AppUseCase('deals.delete', {
 - Take repos on `deps` in the constructor. Annotate `execute` with the procedure's input and output types.
 - Get the scope with `ctx.access.scope(C, action)`, or `ctx.access.scope(C, 'create', data)` for create. The family has already checked access for the action. The override uses that action's access function.
 - Refuse as the generated operation does: `LatticeError.NOT_FOUND`, `CONFLICT` or `REFERENCED`. A domain refusal is a member of the app's own `Errors` catalog, declared in `framework({ errors })`.
-- Publish your own events. Lattice publishes nothing for an override that writes through repos.
+- Publish your own events, with `events.publish` in `transaction`. Lattice publishes nothing for an override that writes through repos. Await each call in `work`: a repo call or a generated operation still running when it ends fails the transaction. Do not catch a generated operation's error and carry on: one that failed after it wrote ends the transaction anyway.
 
 Register both at composition, and build them from `generated` and the repos:
 

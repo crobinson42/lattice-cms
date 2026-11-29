@@ -362,22 +362,24 @@ Leaving an operation out removes its types too, such as `Contract['notes']['get'
 
 ### `build()`
 
-`build()` wires the definition to a store and a publisher. The method and override instances get the typed repos, and the overrides the generated operations they replace.
+`build()` wires the definition to a store, and a publisher or an [outbox](#an-outbox). The method and override instances get the typed repos and `transaction`, and the overrides the generated operations they replace.
 
 ```ts
 // examples/crm/src/servers/app.ts
-import type { CollectionStore } from '@latticecms/core';
+import type { CollectionStore, Outbox } from '@latticecms/core';
 import type { DomainEventPublisher } from '../app/ports/events/domain-event-publisher.js';
 import { LogActivity } from '../app/use-cases/activities/log-activity.js';
 import { ArchiveDeal } from '../app/use-cases/deals/archive-deal.js';
 import { CloseDeal } from '../app/use-cases/deals/close-deal.js';
 import { CreateDeal } from '../app/use-cases/deals/create-deal.js';
 import { UpdateDeal } from '../app/use-cases/deals/update-deal.js';
+import type { DomainEvents } from '../domain/events/domain-events.js';
 import { crm } from './rpc/contract.js';
 
 export type AppPorts = {
   readonly store: CollectionStore;
-  readonly events: DomainEventPublisher;
+  /** The outbox in the servers. A publisher in the scripts and most tests. */
+  readonly events: DomainEventPublisher | Outbox<typeof DomainEvents>;
 };
 
 /** The implemented router, use cases and repos over these ports. */
@@ -385,11 +387,9 @@ export function createApp({ store, events }: AppPorts) {
   return crm.build({
     store,
     events,
-    methods: ({ repos }) => ({
-      deals: { close: new CloseDeal({ deals: repos.deals, events }) },
-      activities: {
-        log: new LogActivity({ activities: repos.activities, events }),
-      },
+    methods: ({ transaction }) => ({
+      deals: { close: new CloseDeal({ transaction }) },
+      activities: { log: new LogActivity({ transaction }) },
     }),
     overrides: ({ repos, generated, transaction }) => ({
       deals: {
@@ -411,16 +411,16 @@ export type CrmApp = ReturnType<typeof createApp>;
 | `app` | The implemented ts-pf router, for `FetchHandler` and `createLocalClient` |
 | `useCases` | The hexok instance that serves each procedure: generated, override or method, each typed precisely. Server code: it returns whole documents, unmasked. A second gateway that serves clients from it must call through `createLocalClient(app)`, or withhold maskable fields itself |
 | `repos` | A `Repo<C>` per collection: the objects the factories received |
-| `transaction` | `transaction(async (repos) => …)`: runs repo writes as one store transaction. See [Transactions](#transactions) |
+| `transaction` | `transaction(async ({ repos, events }) => …)`: runs repo writes, and the events they cause, as one unit. See [Transactions](#transactions) |
 | `onError` | `onError(logger)` for `FetchHandler` |
 | `clientError` | `clientError(error)`: the error a client receives for a `LatticeError`, as the procedures send it, or undefined for any other. See [Errors](#errors) |
 | `context` | `context({ actor, logger })`: the context for a direct `useCases.*.execute` call |
-| `ensure` | `ensure()`: creates each collection's declared indexes, in definition order, and never drops one |
+| `ensure` | `ensure()`: creates the outbox's index if the app has one, then each collection's declared indexes, in definition order. It never drops one |
 
 - `methods` and `overrides` are factories, `({ repos, transaction }) => instances`, keyed by slug and then name. Each is required exactly when a collection declared one. `overrides` also receives `generated`; see [An override that adds a rule](#an-override-that-adds-a-rule).
 - `access` replaces the functions given at `.collection()` with another `Access` adapter.
 - `app` adds a fresh `access` to each call's context. A direct caller gets one from `context()`. Access answers are kept on the context, so make one per call or per job.
-- `events` must take every collection's events. One that cannot is a compile error that names each refused token.
+- `events` is a publisher or `outbox(catalog)`. It must take every collection's events. One that cannot is a compile error that names each refused token. When it may be either, both are checked.
 - Await `ensure()` after the store has started, after migrations and before serving, as the CRM's [`server.ts`](#build) does. `ensure()` never drops or changes an index. To change one, a migration drops the old one, then `ensure()` creates the declared one. An existing index that differs from the declared one makes `ensure()` throw, naming the collection and the fields; the store's README says how it matches them. A migration that needs an index to run fast creates that index itself.
 - `Framework<Actor, D, E, TenantFields>` is the definition's type.
 
@@ -530,14 +530,15 @@ A hand-written use case gets its filter with `ctx.access.scope(C, action)`, and 
 ```ts
 // examples/crm/src/app/use-cases/deals/close-deal.ts
 const scope = await ctx.access.scope(Deals, 'close');
-// The condition is checked in the same write, so two closes cannot both
-// win: the second finds the deal closed and gets null.
-const closed = await this.deps.deals.update(
-  input.id,
-  { stage: input.outcome, closedAt: new Date().toISOString() },
-  scope,
-  { if: { closedAt: { exists: false } } },
-);
+return this.deps.transaction(async ({ repos: { deals }, events }) => {
+  // The condition is checked in the same write, so two closes cannot
+  // both win: the second finds the deal closed and gets null.
+  const closed = await deals.update(
+    input.id,
+    { stage: input.outcome, closedAt: new Date().toISOString() },
+    scope,
+    { if: { closedAt: { exists: false } } },
+  );
 ```
 
 Hide rows with a `read` filter, such as soft-deleted ones. The CRM's `live` filter above hides an archived deal from `find` and `get`, and keeps it from changing.
@@ -632,7 +633,7 @@ const Projects = collection('projects', {
 - A cascade from a tenanted collection to a global one, directly or through other global ones, throws at `build()` if any tenanted collection refers to that global one, whatever that ref's `onDelete`. A global document has no tenant to pass on, so the last step would reach every tenant's rows. Give each global collection on the path a tenant, or do not cascade along it. The check reads the declared refs, not access or overrides, so it also refuses an app where nobody may delete the tenanted document.
 - `restrict` between two tenant fields counts only rows whose tenant id equals the parent's. When the fields hold different kinds of id, such as an organization's and a professional's, that is none if the two kinds never share a value: the delete succeeds, and the refs dangle. If an organization and a professional can both be `7`, the professional's row blocks the delete, and the `REFERENCED` shows that it exists. Use ids that cannot overlap, such as UUIDs.
 - A cascade from a global document fails when it reaches a tenanted document whose tenant is missing or not a string, if a tenanted collection refers to that document's collection. Otherwise the next steps would reach every tenant's rows.
-- Everything runs in one `store.transaction()`, with the parent deleted last. Restrict is checked before anything is written. Each cascaded document emits its `deleted` event and each nullified one its `updated` event, after the commit, never inside it. A failure rolls the whole delete back, and nothing is published.
+- Everything runs in one `store.transaction()`, with the parent deleted last. Restrict is checked before anything is written. Each cascaded document emits its `deleted` event and each nullified one its `updated` event. A publisher gets them after the commit, never inside it, and an [outbox](#an-outbox) stores them in the transaction. A failure rolls the whole delete back, and nothing is published.
 - A collection that overrides `delete` cannot have a cascading ref: the cascade would hard-delete rows its override keeps, such as soft-deleted deals. It is a compile error and a throw at `.collection()`; use `restrict` or `nullify`.
 - `onDelete` runs in the generated delete only. An override of `delete`, such as a soft delete, keeps the row, so its children stay valid; an override that removes rows handles their refs itself. `Repo.remove` is trusted and does not run it.
 
@@ -656,7 +657,7 @@ const Posts = collection('posts', {
 - The join collection is `Posts.relations.categories.through`, with slug `through`. Its documents are `{ postsId, categoriesId, ...fields }` plus the system fields and the parent's tenant field. `postsId` cascades from the post; `categoriesId` takes `onDelete` (`restrict` by default, or `cascade`). A category the join restricts is `REFERENCED` with `by: { collection: 'post_categories', field: 'categoriesId', relation: { collection: 'posts', name: 'categories' } }`: the join collection is not in the catalog, so `relation` names the relation a client can show. It has its own events, which the app lists in its catalog like any collection's, and it is in `repos` (`repos.post_categories`), but it has no slice: links change only through `set`.
 - It gets a unique index on the pair, and one on `categoriesId`, both led by the tenant field.
 - `posts.categories.list({ id, where?, sort?, limit?, after? })` pages the post's links, with find's `where`, `sort` and cursor over the link documents. It runs the post's `read` access: a post outside it is `NOT_FOUND`.
-- `posts.categories.set({ id, links })` replaces the post's links: each link is `{ categoriesId, ...fields }`, at most 1000, and a target repeated is `VALIDATION`. It runs the post's `update` access. It diffs, in one `store.transaction()`: links no longer listed are deleted, new ones inserted, and changed fields updated; an unchanged link keeps its id and `createdAt`. Each change emits its own join event, after the commit. It returns the links in the order given. A tenant bypass cannot set.
+- `posts.categories.set({ id, links })` replaces the post's links: each link is `{ categoriesId, ...fields }`, at most 1000, and a target repeated is `VALIDATION`. It runs the post's `update` access. It diffs, in one `store.transaction()`: links no longer listed are deleted, new ones inserted, and changed fields updated; an unchanged link keeps its id and `createdAt`. Each change emits its own join event, delivered as a delete's events are. It returns the links in the order given. A tenant bypass cannot set.
 - Both are use cases in the family (`useCases.posts.categories.set`), and can be overridden: `overrides: { categories: { set: ReorderCategories } }`. With `operations`, `list` is exposed with `get`, and `set` with `update`.
 - A relation name may not be a schema field, an operation, `read`, a method or a ts-pf implementer key, and `through` may not be another collection's slug. A collection cannot relate to itself with `many()`. A link field may not be named like the two ref fields, a reserved name or the tenant field. Method names may not contain a dot. Each is a compile error and a throw.
 
@@ -714,7 +715,7 @@ The server sets it in one of these ways:
 
 | Set by | When |
 | --- | --- |
-| The schema's default, such as `z.enum(statuses).default('draft')` | The generated create, and `Repo.insert` |
+| The schema's default, such as `z.enum(statuses).default('draft')` | The generated create, `Repo.insert`, and a generated update of a document that lacks the field. `Repo.update` does not parse, so it fills in nothing |
 | An override of create | `generated.deals.create(ctx, input, { number })` |
 | `beforeChange` | Create and update |
 | A repo write | `Repo.insert` and `Repo.update`, in a method, an override or a handler |
@@ -728,6 +729,12 @@ The server sets it in one of these ways:
 - On update, a `beforeChange` that returns only the fields it knows does not remove a server field. Return `undefined` for an optional one to remove it. Return a changed object or list as a new one: a change made inside the old one is kept.
 - A collection that clients never create in can have server fields too. The crm's activities have `serverFields: ['authorId']`: `activities.log` sets the author, and `activities.update` cannot change it.
 - Server fields are not hidden. To withhold one, add it to `maskable` too; see [Field masking](#field-masking).
+
+A new schema field is one that clients can write, unless `serverFields` lists it. To catch one that should be listed, test the fields that create takes, in a list written by hand:
+
+```ts
+expect(Object.keys(Tickets.clientInput.shape)).toEqual(['title', 'body']);
+```
 
 The admin's forms leave server fields out. For one that counts up, see [Numbering documents](#numbering-documents).
 
@@ -822,8 +829,8 @@ export class DomainEvents extends EventCatalog('domain-events', {
 }) {}
 ```
 
-- Generated writes publish through `build({ events })` after the store write succeeds. A publish failure reaches the caller, and the write stays. Reads publish nothing. An override that calls `generated` publishes what the generated operation does. Other overrides and methods publish their own events.
-- A write through `repos` publishes nothing. A use case that writes through `repos` publishes the collection's events itself, such as `Posts.events.created`, after `transaction` resolves.
+- Generated writes publish through `build({ events })`. A publisher gets the event after the store write succeeds: a publish failure reaches the caller, and the write stays. An [outbox](#an-outbox) stores it with the write. Reads publish nothing. An override that calls `generated` publishes what the generated operation does. Other overrides and methods publish their own events.
+- A write through `repos` publishes nothing. A use case that writes through `repos` publishes the collection's events itself, such as `Posts.events.created`, with `events.publish` in a [`transaction`](#transactions).
 - Collection events stay inside the product. Another product or a customer gets a mapping of its own: an integration event or a webhook. See [A worker](#a-worker-webhooks-and-integration-events).
 
 ### Tracing
@@ -1096,21 +1103,22 @@ A number such as a ticket's or a deal's is a server field that counts up in each
     // A direct call's input is raw. Access and create get the same data.
     const data = Deals.clientInput.parse(input);
     const scope = await ctx.access.scope(Deals, 'create', data);
-    return this.deps.transaction(async ({ deals }, generated) => {
+    return this.deps.transaction(async ({ repos: { deals }, generated }) => {
       const number = await deals.next('number', scope);
       return generated.deals.create(ctx, data, { number });
     });
   }
 ```
 
-`new CreateDeal({ transaction })` takes the overrides factory's `transaction`, as in [`build()`](#build). Its `work` receives the repos and `generated`, both in the transaction.
+`new CreateDeal({ transaction })` takes the overrides factory's `transaction`, as in [`build()`](#build). The `repos` and `generated` that its `work` receives are both in the transaction.
 
 - `next` takes the name of a server field. Each field counts on its own. A global collection has one counter for each field, and takes `unscoped` too.
 - `next` stores nothing in a document. Write the number in the field.
 - In an override of create, take the scope from `ctx.access.scope(Deals, 'create', data)`, with the parsed data. A `read` scope refuses a caller who can create and not read. `next` through a bypass is `FORBIDDEN`, as a write is.
 - **Use the transaction's repos.** Then a create that fails gives its number back. A call outside a transaction, or on a store without them, leaves a gap when the insert fails. `work` may run more than once, so do not use a number outside it.
 - **Keep a unique index** on the tenant field and the number, such as `{ fields: { organizationId: 1, number: 1 }, unique: true }`. `next` does not look at the documents: the index refuses a number written without it.
-- **Every insert takes its number from `next`**, seeds, scripts and tests included. One that writes `number: 1` itself does not move the counter, so the first `next` is also 1, and that create is a `CONFLICT`.
+- **Every insert takes its number from `next`**, seeds, scripts and tests included. One that writes `number: 1` itself does not move the counter, so the first `next` is also 1, and that create is a `CONFLICT`. Trying again cannot fix a counter that was never started: each rollback gives the number back, so the next try gets the same one.
+- **Never run code that numbers another way beside code that uses `next`.** The old code does not move the counter. Stop the old version before the new one writes. If you roll back and the old code writes documents, stop writes and start the counters again before you return to `next`. Do that in a new migration: `migrate()` does not run an applied one again.
 - Transactions that count on the same counter at the same time wait for each other or run again. Keep slow work, such as an HTTP call, out of them. Where gaps are allowed, call `next` before the transaction.
 - To number documents that exist, or to start a counter above 1, write a migration. The store's README has both: [`@latticecms/store-mongo`](../store-mongo#sequences).
 
@@ -1173,7 +1181,7 @@ expect(await visible('search')).toEqual(['Ada']);
 
 ### A worker: webhooks and integration events
 
-Collection events stay inside the product. In the crm, the HTTP process publishes each domain event to a `@hexok/queue` queue, and a worker process maps the ones that leave: a customer webhook through `@hexok/webhooks`, and an integration event for the company's other products through `@hexok/integration-events`.
+Collection events stay inside the product. In the crm, the HTTP process stores each domain event in the [outbox](#an-outbox). The worker process runs the relay, which publishes them to a `@hexok/queue` queue, and it maps the ones that leave: a customer webhook through `@hexok/webhooks`, and an integration event for the company's other products through `@hexok/integration-events`.
 
 ```ts
 // examples/crm/src/servers/worker/worker.ts
@@ -1351,6 +1359,7 @@ The edge checks the organization header on every call, as in [The auth edge](#th
 
 Returns a `Collection` with `slug`, `label`, `schema`, `tenant`, `indexes`, `output`, `clientOutput`, `clientInput`, `maskable`, `serverFields`, `events` and `hooks()`. `output` is the stored document's schema: the collection's schema plus `id`, `createdAt`, `updatedAt` and the tenant field. `clientOutput` is the document a client receives: `output`, with each maskable field optional. `clientInput` is what create takes: the collection's schema without its server fields.
 
+- A slug may not start with `_`: Lattice keeps those names for its own collections, such as `_outbox` and `_sequences`. `.collection()` throws on one, and on a `many()` relation's `through` too.
 - `schema` is a `z.object()`. Unknown keys are stripped.
 - `id`, `createdAt`, `updatedAt`, `and` and `or` are reserved field names, listed in `reservedFields`. The tenant field may not be one either.
 - No `z.date()` and no transforms, anywhere in the schema. Store ISO strings (`z.iso.datetime()`). Normalize in a `beforeChange` hook. `collection()` throws at definition time, and a top-level Date or reserved name fails to compile.
@@ -1510,15 +1519,18 @@ export class ArchiveDeal extends AppUseCase('deals.delete', {
 
 #### Transactions
 
-`transaction(work)` runs `work` as one unit: every write commits, or on a throw, none does. `work` receives repos bound to the transaction, and returns the value `transaction` resolves to. It is on `build()` and in both factories' wiring.
+`transaction(work)` runs `work` as one unit: every write commits, or on a throw, none does. `work` receives `{ repos, generated, events }`, all bound to the transaction, and returns the value `transaction` resolves to. It is on `build()` and in both factories' wiring.
 
 ```ts
 // Closes a deal and logs an activity on it: both rows, or neither.
 class CloseAndLog extends AppUseCase('deals.closeAndLog', { collection: Deals /* … */ }) {
   constructor(
     private readonly deps: {
-      transaction: Transaction<{ deals: Repo<typeof Deals>; activities: Repo<typeof Activities> }>;
-      events: DomainEventPublisher;
+      transaction: Transaction<
+        { deals: Repo<typeof Deals>; activities: Repo<typeof Activities> },
+        Record<never, never>,
+        DealClosedEvent
+      >;
     },
   ) {
     super();
@@ -1527,7 +1539,7 @@ class CloseAndLog extends AppUseCase('deals.closeAndLog', { collection: Deals /*
   async execute(ctx: AppCtx, input: { id: string }) {
     const scope = await ctx.access.scope(Deals, 'closeAndLog');
     const now = new Date().toISOString();
-    const closed = await this.deps.transaction(async ({ deals, activities }) => {
+    return this.deps.transaction(async ({ repos: { deals, activities }, events }) => {
       const deal = await deals.update(input.id, { stage: 'won', closedAt: now }, scope, {
         if: { closedAt: { exists: false } },
       });
@@ -1536,26 +1548,27 @@ class CloseAndLog extends AppUseCase('deals.closeAndLog', { collection: Deals /*
         { dealId: deal.id, kind: 'note', body: 'Closed as won', occurredAt: now, authorId: AppUseCase.actorId(ctx.actor) },
         tenancy.scope(Activities, deal.organizationId),
       );
+      await events.publish(new DealClosedEvent({ dealId: deal.id /* … */ }));
       return deal;
     });
-    await this.deps.events.publish(new DealClosedEvent({ dealId: closed.id /* … */ })); // after the commit
-    return closed;
   }
 }
 
 // the wiring
-methods: ({ transaction }) => ({ deals: { closeAndLog: new CloseAndLog({ transaction, events }) } }),
+methods: ({ transaction }) => ({ deals: { closeAndLog: new CloseAndLog({ transaction }) } }),
 ```
 
-- A use case names only the repos it uses in `Transaction<R>`. The `transaction` that `build()` gives, over every repo, fits it.
-- Only calls through the repos `work` receives join the transaction. A call through the outer `repos` does not.
-- Repos publish no events. Publish after `transaction` resolves, so a rolled-back write publishes nothing.
-- `work` may run more than once: MongoDB retries a transaction on a transient error. Keep side effects out of it.
-- How atomic it is depends on the store (`CollectionStore.transaction`). `MongoStore` needs a replica set. On a standalone server, the writes run in order, with no rollback. `MemoryStore` rolls back and runs transactions one at a time. It is for tests and development.
+- `Transaction<R, G, E>` names only what a use case needs: its repos, the generated operations it calls, and the events it publishes. `G` and `E` default to none. The `transaction` that Lattice gives fits it, when `build({ events })` takes those events.
+- Only calls through what `work` receives join the transaction. A call through the outer `repos` or `generated`, or to another use case, does not.
+- Repos publish no events. `events.publish` takes the app's own events, and collection events such as `Activities.events.created`. They are held until the end of `work`. An [outbox](#an-outbox) then stores them in the transaction, and a publisher publishes them after it commits. A rollback drops them.
+- Await each call. `events.publish` throws once `work` has ended. A repo call, even a read, or a generated operation that is still running then fails the transaction, because a write could commit without its event: Lattice waits for it to settle, however long that takes, then rolls back. One that starts later throws and writes nothing. Lattice sees only its own calls. If `work` ends while a helper it did not await is between two of them, the transaction commits, and the helper's later calls throw. So a write can commit without the event the helper was about to publish. When a call that was not awaited rejects, nothing handles it, and by default Node ends the process.
+- **Some failures end the transaction, even when `work` catches them.** One is a generated operation that failed after it wrote, such as a cascade that stopped partway: its writes would commit without their events. The other is any write, through a repo or `generated`, that failed with something other than a `LatticeError`, such as a lost connection: it may have written. The transaction then rejects with that error, and the store may retry on it. A refusal that wrote nothing, such as `NOT_FOUND` or `REFERENCED`, can be caught.
+- `work` may run more than once: MongoDB retries a transaction on a transient error. Keep side effects out of it. Only the events of the attempt that commits go out.
+- How atomic it is depends on the store (`CollectionStore.transaction`). `MongoStore` needs a replica set or a mongos. On a standalone server, the writes run in order, with no rollback: a throw keeps the writes made before it and drops their events. `MemoryStore` rolls back and runs transactions one at a time. It is for tests and development.
 - **A `CONFLICT` inside `work` ends the transaction.** MongoDB aborts a transaction on a duplicate key. Code that catches the `CONFLICT` and carries on never commits: the driver runs `work` again until it times out. `MemoryStore` throws at once instead. Let the `CONFLICT` end `work`. To try again, run the whole transaction again, a limited number of times. Do not number documents this way: [`next`](#numbering-documents) does not clash.
-- Do not call `transaction` inside `work`. It starts a separate transaction: its writes commit on their own, and on MongoDB a write to a row the outer one wrote conflicts, so the driver retries it, and the outer one stalls until the driver gives up. Code that runs inside a transaction takes the repos `work` received as arguments.
+- Do not call `transaction` inside `work`. It starts a separate transaction: its writes commit on their own, and on MongoDB a write to a row the outer one wrote conflicts, so the driver retries it, and the outer one stalls until the driver gives up. Code that runs inside a transaction takes what `work` received as arguments.
 
-In the overrides factory, `work` also receives `generated`, bound to the transaction. An override runs the generated operation and its own writes as one unit:
+In the overrides factory, `generated` holds the operations the app overrides, bound to the transaction. An override runs the generated operation and its own writes as one unit:
 
 ```ts
 // Replaces tickets.update: the generated update and an audit row per field, both or neither.
@@ -1572,7 +1585,7 @@ class UpdateTicket extends AppUseCase('tickets.update', { collection: Tickets })
   }
 
   async execute(ctx: AppCtx, input: UpdateInput<typeof Tickets>) {
-    return this.deps.transaction(async ({ audits }, generated) => {
+    return this.deps.transaction(async ({ repos: { audits }, generated }) => {
       const ticket = await generated.tickets.update(ctx, input);
       for (const field of Object.keys(input).filter((key) => key !== 'id')) {
         await audits.insert({ ticketId: ticket.id, field }, tenancy.scope(Audits, ticket.organizationId));
@@ -1586,11 +1599,39 @@ class UpdateTicket extends AppUseCase('tickets.update', { collection: Tickets })
 overrides: ({ transaction }) => ({ tickets: { update: new UpdateTicket({ transaction }) } }),
 ```
 
-- `generated` in `work` holds the same operations as the factory's `generated`. Their writes join the transaction, and a generated delete's `onDelete` writes join it too.
-- Their events are held until the commit, then published in order. A rollback publishes nothing, and a retried `work` publishes only the events of the attempt that commits. A publish failure after the commit reaches the caller, the writes stay, and the events after it are not published, as for a generated delete.
-- On a standalone MongoDB there is no rollback: a throw keeps the writes made before it and drops their events.
-- Hooks run inside `work`, so on MongoDB they may run more than once. They only transform data ([`beforeChange`](#hooks)), so that is safe.
-- `Transaction<R, G>` names the generated operations a use case calls as `G`. `G` defaults to none: `build()`'s `transaction` and the methods factory's give no `generated`.
+- `generated` in `work` holds the same operations as the factory's `generated`. Their writes join the transaction, and a generated delete's `onDelete` writes join it too. `build()`'s `transaction` and the methods factory's have none.
+- Their events and those of `events.publish` go out in the order the calls finish, which is the order of calls awaited one by one. With a publisher, a failure after the commit reaches the caller, the writes stay, and the events after it are not published.
+- The whole operation runs inside `work`, hooks included, so on MongoDB it may run more than once. Hooks only transform data ([`beforeChange`](#hooks)), so that is safe. Access answers are kept on the context, so another run uses them again. Only create's function can run again, when its data differs; see [Access](#access).
+
+### An outbox
+
+With a publisher, a crash between a write and its publish loses the event, and a publish failure reaches the caller although the write happened. An outbox closes that gap. It is opt-in: pass `outbox(catalog)` as `events`, and each event is stored in the same transaction as its write.
+
+```ts
+import { outbox } from '@latticecms/core';
+
+const { app, ensure } = createApp({ store, events: outbox(DomainEvents) });
+```
+
+`DomainEvents` is the app's `EventCatalog`. A relay reads the stored events and publishes each one. [`@latticecms/store-mongo`](../store-mongo#the-outbox-relay) has it, for a `MongoStore`. With an outbox and no relay, nothing is published and the events pile up.
+
+- **What is stored.** The events of generated writes, and those a use case passes to `events.publish` in a [`transaction`](#transactions). There is no `outbox.publish()`: it would store an event apart from its write. An event an app publishes another way is not in the outbox.
+- **What it promises.** On a replica set or a mongos, an event is stored exactly when its write commits. It stays stored until the relay's `publish` resolves. After that, delivery is up to the app's queue. A standalone MongoDB has no transactions, so the gap stays there. `MemoryStore` rolls back but keeps nothing after a restart, and no relay reads it. Use a publisher with it, except in a test of what is stored.
+- **At least once.** An event can arrive more than once, always with the same id. hexok gives a handler only the event, so the id stops at the app's subscriber, for its logs and spans. Make a handler idempotent with an id from the event's own data, such as `deal.closed:<deal id>`.
+- **Order is approximate.** Retries, clocks and queue consumers can each change it. A handler that keeps a projection reads its source row again, or compares versions. It does not rely on the order events arrive in.
+- **Each generated write runs in a transaction**, with one insert for each event. Writers that compete for one document may be retried by the driver. For an operation called on its own, access, hooks and update's first read stay outside, so a retry does not repeat them.
+- **An event that cannot be stored fails the call and rolls back its write**: one that is not in the catalog, or whose payload `JSON.stringify` refuses, such as one with a bigint. On a standalone MongoDB the write stays. Any other value is stored as JSON writes it: a `Date` becomes a string, `NaN` becomes `null`, and a `Map` becomes `{}`. A row must fit in MongoDB's 16 MB, and an update event holds both `doc` and `previous`.
+- `ensure()` also creates the outbox's index. Run it before the first write.
+- Rows are in `_outbox`, a collection with no repo, procedures or access rules.
+
+To move an app from a publisher to an outbox:
+
+1. If the relay will send the id, as the crm's does with `{ id, payload }`, deploy subscribers that read both that and the payload alone.
+2. Run `ensure()` from a build that uses the outbox, before any write uses it.
+3. Start the relay.
+4. Switch `events` to the outbox.
+
+To go back, switch `events` to the publisher. Keep the relay and those subscribers running until `_outbox` is empty and the queue holds no message with an id.
 
 ### `CollectionStore` and `MemoryStore`
 

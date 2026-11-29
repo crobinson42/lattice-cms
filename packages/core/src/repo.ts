@@ -158,19 +158,31 @@ export type WriteOptions<D> = {
 
 /**
  * Runs `work` as one unit of store writes: a commit, or on a throw, nothing.
- * `work` receives repos bound to the transaction, and calls made through
- * them join it. Repos publish no events, so publish after it resolves. The
- * store makes it as atomic as it can (`CollectionStore.transaction`).
+ * The store makes it as atomic as it can (`CollectionStore.transaction`),
+ * and may run `work` again. `work` receives one object, whose every part
+ * joins the transaction:
  *
- * In the overrides factory, `work` also receives `generated` bound to the
- * transaction. Their events are held until the commit, then published.
+ * - `repos`, bound to the transaction. They publish no events.
+ * - `generated`, the overridden operations' bodies. Only the overrides
+ *   factory's `transaction` has any.
+ * - `events`, for the app's own events. These and the ones `generated` owes
+ *   are held in the order the calls finish. With an outbox they are stored
+ *   in the transaction. With a publisher they are published after the
+ *   commit.
+ *   `publish` throws once `work` has ended.
  *
  * A use case names what it needs: `Transaction<{ deals: Repo<typeof
- * Deals> }>`, and the generated operations it calls as `G`. The one
- * `build()` gives, over every repo, fits it.
+ * Deals> }>`, the generated operations it calls as `G`, and the events it
+ * publishes as `E`. The one `build()` gives fits it.
  */
-export type Transaction<R, G = Record<never, never>> = <T>(
-  work: (repos: R, generated: G) => Promise<T>,
+export type Transaction<R, G = Record<never, never>, E = never> = <T>(
+  work: (tx: {
+    readonly repos: R;
+    readonly generated: G;
+    // A property, not a method, so its parameter is contravariant: a
+    // transaction that refuses an event the use case names does not fit it.
+    readonly events: { readonly publish: (event: E) => Promise<void> };
+  }) => Promise<T>,
 ) => Promise<T>;
 
 /**

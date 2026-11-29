@@ -49,7 +49,7 @@ class Transfer extends AppUseCase('transfers.send', {
     _ctx: UseCase.Ctx<typeof AppUseCase>,
     input: { from: string; to: string; amount: number },
   ): Promise<Doc<typeof Transfers>> {
-    return this.deps.transaction(async ({ accounts, transfers }) => {
+    return this.deps.transaction(async ({ repos: { accounts, transfers } }) => {
       const transfer = await transfers.insert(input, unscoped);
       for (const [id, change] of [
         [input.from, -input.amount],
@@ -180,7 +180,7 @@ describe('transaction', () => {
     const { transaction, repos } = setup(store);
     const { a } = await accounts(repos);
 
-    await transaction(async (tx) => {
+    await transaction(async ({ repos: tx }) => {
       await tx.accounts.get(a, unscoped);
       await tx.accounts.update(a, { balance: 1 }, unscoped);
     });
@@ -194,7 +194,11 @@ describe('transaction', () => {
     });
     type Built = ReturnType<typeof lattice.build>;
     expectTypeOf<Built['transaction']>().toEqualTypeOf<
-      Transaction<{ accounts: Repo<typeof Accounts> }>
+      Transaction<
+        { accounts: Repo<typeof Accounts> },
+        Record<never, never>,
+        object
+      >
     >();
   });
 });
@@ -236,7 +240,7 @@ class UpdateTicket extends AppUseCase('tickets.update', {
     ctx: AppCtx,
     input: UpdateInput<typeof Tickets>,
   ): Promise<Doc<typeof Tickets>> {
-    return this.deps.transaction(async (repos, generated) => {
+    return this.deps.transaction(async ({ repos, generated }) => {
       const ticket = await generated.tickets.update(ctx, input);
       for (const field of Object.keys(input).filter((key) => key !== 'id')) {
         if (field === 'status' && ticket.status === 'refused') {
@@ -360,12 +364,12 @@ describe('transaction in an override', () => {
     type Options = Parameters<typeof lattice.build>[0];
     type Wiring = Parameters<NonNullable<Options['overrides']>>[0];
     expectTypeOf<
-      Parameters<Parameters<Wiring['transaction']>[0]>[1]
+      Parameters<Parameters<Wiring['transaction']>[0]>[0]['generated']
     >().toEqualTypeOf<Wiring['generated']>();
     expectTypeOf<
       Parameters<
         Parameters<ReturnType<typeof lattice.build>['transaction']>[0]
-      >[1]
+      >[0]['generated']
     >().toEqualTypeOf<Record<never, never>>();
   });
 });

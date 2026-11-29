@@ -4,7 +4,7 @@ A method is a procedure of the collection's own: an action the generated operati
 
 ```ts
 // examples/crm/src/app/use-cases/deals/close-deal.ts
-/** Wins or loses a deal, once, and publishes DealClosed. */
+/** Wins or loses a deal, once, and publishes DealClosed with the write. */
 export class CloseDeal extends AppUseCase('deals.close', {
   collection: Deals,
   input: z.object({ id: z.string(), outcome: z.enum(['won', 'lost']) }),
@@ -17,8 +17,11 @@ export class CloseDeal extends AppUseCase('deals.close', {
 }) {
   constructor(
     private readonly deps: {
-      deals: Repo<typeof Deals>;
-      events: DomainEventPublisher;
+      transaction: Transaction<
+        { deals: Repo<typeof Deals> },
+        Record<never, never>,
+        DealClosedEvent
+      >;
     },
   ) {
     super();
@@ -35,50 +38,50 @@ export class CloseDeal extends AppUseCase('deals.close', {
 ```ts
 // examples/crm/src/app/use-cases/deals/close-deal.ts
     const scope = await ctx.access.scope(Deals, 'close');
-    // The condition is checked in the same write, so two closes cannot both
-    // win: the second finds the deal closed and gets null.
-    const closed = await this.deps.deals.update(
-      input.id,
-      { stage: input.outcome, closedAt: new Date().toISOString() },
-      scope,
-      { if: { closedAt: { exists: false } } },
-    );
-    if (closed === null) {
-      const deal = await this.deps.deals.get(input.id, scope);
-      if (deal === null) throw notFound(input.id);
-      throw DomainError.AlreadyClosed({ id: input.id });
-    }
+    return this.deps.transaction(async ({ repos: { deals }, events }) => {
+      // The condition is checked in the same write, so two closes cannot
+      // both win: the second finds the deal closed and gets null.
+      const closed = await deals.update(
+        input.id,
+        { stage: input.outcome, closedAt: new Date().toISOString() },
+        scope,
+        { if: { closedAt: { exists: false } } },
+      );
+      if (closed === null) {
+        const deal = await deals.get(input.id, scope);
+        if (deal === null) throw notFound(input.id);
+        throw DomainError.AlreadyClosed({ id: input.id });
+      }
 ```
 
 - A rule on the row's state goes in the write's `if`, not in a check before it: two calls that read the row first could both pass. A row that fails `if` returns null, as a missing one does. Read it again to tell the two apart.
-- Writes to several rows that must agree go in `transaction(async (repos) => …)`, from the methods factory. Publish after it resolves.
+- Writes to several rows that must agree, and the events they cause, go in `transaction(async ({ repos, events }) => …)`, from the methods factory. Use only what `work` receives, and await each call. `work` may run more than once, so it has no other side effects.
 
 - A domain refusal, such as `AlreadyClosed`, is a member of the app's `Errors` catalog. The app declares it in `framework({ errors: { declared, map } })`, so a client narrows on its code and data.
-- A method publishes its own events: a hexok `Event` the app adds to its catalog, with the tenant in its payload.
+- A method publishes its own events: a hexok `Event` the app adds to its catalog, with the tenant in its payload. Publish it with the transaction's `events`. An outbox then stores it with the write, and a publisher publishes it after the commit. The use case names it as the third type of `Transaction`.
 
 ```ts
 // examples/crm/src/app/use-cases/deals/close-deal.ts
-    await this.deps.events.publish(
-      new DealClosedEvent({
-        dealId: closed.id,
-        outcome: input.outcome,
-        actorId: AppUseCase.actorId(ctx.actor),
-        // The deal's own tenant: a support actor cannot write, so it never
-        // reaches this line.
-        tenantId: closed.organizationId,
-      }),
-    );
+      await events.publish(
+        new DealClosedEvent({
+          dealId: closed.id,
+          outcome: input.outcome,
+          actorId: AppUseCase.actorId(ctx.actor),
+          // The deal's own tenant: a support actor cannot write, so it never
+          // reaches this line.
+          tenantId: closed.organizationId,
+        }),
+      );
+      return closed;
 ```
 
-Register it with its access, and build it from the repos:
+Register it with its access, and build it from the factory's `transaction`:
 
 ```ts
 // examples/crm/src/servers/app.ts
-    methods: ({ repos }) => ({
-      deals: { close: new CloseDeal({ deals: repos.deals, events }) },
-      activities: {
-        log: new LogActivity({ activities: repos.activities, events }),
-      },
+    methods: ({ transaction }) => ({
+      deals: { close: new CloseDeal({ transaction }) },
+      activities: { log: new LogActivity({ transaction }) },
     }),
 ```
 

@@ -17,7 +17,12 @@ The app lists every collection's events in its one catalog, next to its own:
 }) {}
 ```
 
-`build({ events })` takes the app's publisher. It must take every collection's events, or `build()` does not compile.
+`build({ events })` takes the app's publisher, or `outbox(DomainEvents)`. It must take every collection's events, or `build()` does not compile.
+
+- **A publisher** gets each event after the write. A crash or a failed publish in between loses it.
+- **An outbox** stores each event in the write's own transaction. The app runs a relay: `OutboxRelay` from `@latticecms/store-mongo`, which needs a replica set or a mongos for that guarantee. Without a relay, nothing is published. Run `ensure()` before the first write.
+
+The crm uses the outbox in its servers, and runs the relay in its worker. Core's README section "An outbox" has the guarantees, and the steps to move an app to it.
 
 ## A handler is system code
 
@@ -71,7 +76,7 @@ export function dealClosedWebhook(
 
 Events carry whole documents, masked fields included. The mapping decides what leaves. The crm's webhook leaves out `amount`; its integration event carries it, inside the company.
 
-Each handler subscribes in the worker in its own consumer group. Delivery is at least once: use a stable id, such as `deal.closed:<id>`, so a consumer dedupes. The crm's worker is `src/servers/worker/`; core's README section "A worker: webhooks and integration events" walks it.
+Each handler subscribes in the worker in its own consumer group. Delivery is at least once: use a stable id from the event's data, such as `deal.closed:<id>`, so a consumer dedupes. `handle` receives only the event, so an outbox id stops at the app's subscriber. Order is approximate: a handler that keeps a projection reads its source row again, or compares versions. The crm's worker is `src/servers/worker/`; core's README section "A worker: webhooks and integration events" walks it.
 
 ## Do not
 
@@ -85,4 +90,6 @@ Each handler subscribes in the worker in its own consumer group. Delivery is at 
 
 - `build()` does not compile when the publisher refuses an event: `'~error'` reads `the events publisher does not take "deals.created"`.
 - `tenancy.scope` takes only a tenanted collection. A global one is a type error, and throws `"organizations" has no tenant field`.
-- A publish failure after a generated write reaches the caller, and the write stays. There is no outbox yet.
+- With a publisher, a publish failure after a generated write reaches the caller, and the write stays. With an outbox, the relay tries again.
+- `Lattice: the payload of "deal.closed" cannot be stored as JSON`: an outbox refuses the event, and the write fails.
+- `Lattice: an event was published after its transaction ended`, or `Lattice: a call outlived its transaction`: await every call inside `work`.
