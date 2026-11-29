@@ -1,5 +1,15 @@
 # @latticecms/core
 
+## 0.13.3
+
+### Patch Changes
+
+- [#37](https://github.com/crobinson42/lattice-cms/pull/37) [`72a74a3`](https://github.com/crobinson42/lattice-cms/commit/72a74a3dac94e9408112ebaca5f06d659ce890c1) Thanks [@crobinson42](https://github.com/crobinson42)! - Docs only. The README and the agent skill said that an outbox event's id cannot reach its handler. It can: the app's subscriber passes it as a second argument, and the handler declares it as optional, `handle(event, delivery?: { id: string })`. An id from the event's own data is still the first choice.
+
+- [#39](https://github.com/crobinson42/lattice-cms/pull/39) [`fdcacc9`](https://github.com/crobinson42/lattice-cms/commit/fdcacc96bd67a23de6066393b0c4968437f2a7be) Thanks [@crobinson42](https://github.com/crobinson42)! - Docs only. The upload recipe's cleanup rules now say to give each database its own bucket, a restored copy included: in a shared bucket, each one's job can delete the other's files. The job that deletes objects is now optional, and only for a versioned bucket, since it can delete files whose rows are lost or out of date. If rows are lost or wrong, or before a restore in place, or as a copy that may replace the database, stop everything that deletes, lifecycle rules included. These rules are not a full restore procedure. There is also a rule for erasing a file for good. The recipe also covers how to sign a file's size, why a conditional PUT is no substitute for the copy, the AWS SDK's checksum setting, images shown inline, and apps that accept any file type.
+
+  A handler that gets an outbox event's id needs a subscriber type with the second argument. If handlers share a dedupe store, its key needs the handler's token.
+
 ## 0.13.2
 
 ### Patch Changes

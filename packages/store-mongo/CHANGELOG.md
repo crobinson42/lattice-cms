@@ -1,5 +1,13 @@
 # @latticecms/store-mongo
 
+## 0.14.1
+
+### Patch Changes
+
+- [#39](https://github.com/crobinson42/lattice-cms/pull/39) [`9fea92a`](https://github.com/crobinson42/lattice-cms/commit/9fea92a94c4deb587339bcf558468d50696d9ccc) Thanks [@crobinson42](https://github.com/crobinson42)! - Docs only. The README says that an app's own driver calls can throw BSON's errors, as well as the driver's. Both can quote stored or queried values. A logger that cleans them by name must match both.
+- Updated dependencies [[`72a74a3`](https://github.com/crobinson42/lattice-cms/commit/72a74a3dac94e9408112ebaca5f06d659ce890c1), [`fdcacc9`](https://github.com/crobinson42/lattice-cms/commit/fdcacc96bd67a23de6066393b0c4968437f2a7be)]:
+  - @latticecms/core@0.13.3
+
 ## 0.14.0
 
 ### Minor Changes
