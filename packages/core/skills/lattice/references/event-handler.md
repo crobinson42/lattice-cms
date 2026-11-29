@@ -76,7 +76,7 @@ export function dealClosedWebhook(
 
 Events carry whole documents, masked fields included. The mapping decides what leaves. The crm's webhook leaves out `amount`; its integration event carries it, inside the company.
 
-Each handler subscribes in the worker in its own consumer group. Delivery is at least once: use a stable id from the event's data, such as `deal.closed:<id>`, so a consumer dedupes. Where the data has none, the app's subscriber can pass the outbox id as a second argument. The handler declares it as optional: `handle(event, delivery?: { id: string })`. Order is approximate: a handler that keeps a projection reads its source row again, or compares versions. The crm's worker is `src/servers/worker/`; core's README section "A worker: webhooks and integration events" walks it.
+Each handler subscribes in the worker in its own consumer group. Delivery is at least once: use a stable id from the event's data, such as `deal.closed:<id>`, so a consumer dedupes. Where the data has none, the app's subscriber can pass the outbox id as a second argument. The handler declares it as optional: `handle(event, delivery?: { id: string })`, and throws when it needs the id and there is none. The subscriber's own type for a handler must have the argument: `handle(event: E, delivery: { id: string }): Promise<void> | void`. In a shared dedupe store, put the handler's token in the key: every handler of an event gets the same id. Order is approximate: a handler that keeps a projection reads its source row again, or compares versions. The crm's worker is `src/servers/worker/`; core's README section "A worker: webhooks and integration events" walks it.
 
 ## Do not
 

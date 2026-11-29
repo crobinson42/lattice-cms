@@ -276,6 +276,7 @@ MongoStoreCallError: MongoStore: insert users failed with MongoServerError (121)
 - In a transaction, `work` sees the `MongoStoreCallError`. When `work` throws that same error, the driver gets its own, so it retries as it would without Lattice. It does not retry for another error made from it, or for one from a second loaded copy of this package. What `work` throws comes out of `transaction` as it was, an app's own error too.
 - `start()` throws the driver's own error: it connects, and reads and writes no documents.
 - `migrate()` and a migration's `up` do too. See [Migrations](#migrations).
+- The app's own driver calls throw the driver's errors, and BSON's. A logger that cleans them by name must match both `Mongo…` and `BSON…`, such as `BSONError`. Both can quote stored or queried values, and BSON's can quote a field's name too.
 
 ## Known differences from `MemoryStore`
 
