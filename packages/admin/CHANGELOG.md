@@ -1,5 +1,11 @@
 # @latticecms/admin
 
+## 0.2.1
+
+### Patch Changes
+
+- [#35](https://github.com/crobinson42/lattice-cms/pull/35) [`052d27d`](https://github.com/crobinson42/lattice-cms/commit/052d27d3158993ddb76e83f6f967d6eafa4de490) Thanks [@crobinson42](https://github.com/crobinson42)! - A method whose input has no JSON Schema, such as one that takes a file or a `z.date()`, is no longer shown. The admin cannot build a form for it, so a required field could not be sent. This also hides such a method when all its fields are optional, though it could be called with no input.
+
 ## 0.2.0
 
 ### Minor Changes
