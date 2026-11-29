@@ -81,13 +81,13 @@ Each step ends with its tests passing, an independent review, a changeset and a 
 
 Its own release, after step 7 and before step 8. It is breaking.
 
-- [ ] `MongoStore` throws errors that carry no stored or queried value, from `ensure()` too. Today the driver's error is rethrown, so its `message`, `stack` and `errorResponse` can quote a document or a query. They reach the spans and the error log. Reproduced for `ensure()` over duplicates (11000), `count` under `notablescan` (291), and an insert that a validator refuses (121). The last one has the value only in `errorResponse`.
+- [x] `MongoStore` throws errors that carry no stored or queried value, from `ensure()` too. Record: [0051](../decisions/0051-store-errors-carry-no-values.md). Before, the driver's error was rethrown, so its `message`, `stack` and `errorResponse` can quote a document or a query. They reached the spans and the error log. Reproduced for `ensure()` over duplicates (11000), `count` under `notablescan` (291), and an insert that a validator refuses (121). The last one has the value only in `errorResponse`.
   - The error is a plain `Error` subclass, not a hexok catalog error: a catalog error is logged as a refusal, with no error line and no failed span. Its fixed message holds the operation, the collection, and the driver's error name and code, because `@hexok/logger` keeps only an error's name, message and stack. The code and labels are properties too. No new export without the maintainer's yes.
   - Inside a transaction, the driver still sees its own error, and so its retry labels, also when `work` caught it and `Attempt` throws it again. The checks for 85, 86 and 11000 read the original.
   - `ensure()` keeps its message for an index that differs, and drops only its `cause`.
   - Test `cause`, `errorResponse`, a value that is only in `errorResponse`, a failed update with a guard, and on a replica set a write conflict that retries, a commit that fails and a timeout. Test that a store failure still gives an error line and failed spans.
-- [ ] The `CollectionStore` docs give stores written by hand the same rule.
-- [ ] `migrate()` is left out, because `up` is the app's code on the raw database. Its README section and the changeset say that a failed migration's error can quote data wherever the app prints it, such as `console.error` at startup.
+- [x] The `CollectionStore` docs give stores written by hand the same rule.
+- [x] `migrate()` is left out, because `up` is the app's code on the raw database. Its README section and the changeset say that a failed migration's error can quote data wherever the app prints it, such as `console.error` at startup.
 - [ ] The changeset gives the new error's name and code. Tell lattice-orchestrator when it is on npm.
 
 ### 8. Docs
@@ -110,6 +110,11 @@ Recorded, not scheduled:
 
 ## Discoveries
 
+- An update under a string field (`'profile.x'` where `profile` is a string) fails with code 28, and the driver's message quotes the stored string. A BSON error quotes a key that holds a null byte. So `MongoStore` replaces every error but its own and Lattice's, not only the driver's.
+- The driver's `timeoutMS` option has no effect in mongodb 7.9.1, and warns that it is deprecated. A test that set it to 300 and updated a locked document ran for about 88 s. `socketTimeoutMS` does time a call out, with a `MongoNetworkTimeoutError`.
+- An update that times out on a locked document slows other writes on the same server: in a probe, 15 of 4,796 took over 200 ms and the slowest took 609 ms. With no lock held, none of 5,655 took over 50 ms. So the timeout test stalls a connection of its own, and holds no lock.
+- Removing that lock did not make the lease tests reliable. They allow a few hundred milliseconds, and share a server with the other files. In 24 alternating full runs of store-mongo, three different lease tests failed once each: one in 12 runs without `driver-errors.test.ts`, two in 12 with it. So they now run after the other files. What slowed them was not measured.
+- A commit with a write concern that no server can meet fails with code 100. On the test replica set, `w: 5` does it.
 - A transaction must not commit what it cannot account for. A cascade that failed partway, caught by `work`, committed its writes without their events, with an outbox or a publisher. A lost answer to a MongoDB write, also caught, committed the write without its event. `Attempt` now rejects with the same error, so the driver retries: with a real lost answer, the second attempt committed both writes and both events. Any failed write cannot be the rule, because an app may catch a `NOT_FOUND`.
 - A repo call that `work` did not await could run in the driver's next attempt and commit there. Repo calls are now tracked too.
 - MongoDB can refuse calls that start a transaction together. `Promise.all` as the first statement failed 40 of 40 times, and the driver alone failed 19 of 20. After one awaited call, it worked 40 of 40 times. `MemoryStore` takes both.
