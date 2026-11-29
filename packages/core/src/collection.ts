@@ -774,6 +774,7 @@ export function collection<
      */
     readonly indexes?: readonly CollectionIndex<
       z.output<Output<Shape, Tenant>>,
+      // Or TypeScript infers the tenant from a unique index's keys.
       NoInfer<Tenant>
     >[];
     /**

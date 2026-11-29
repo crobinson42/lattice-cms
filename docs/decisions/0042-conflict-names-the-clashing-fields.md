@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 strength: default
 date: 2026-11-27
 revisit: A client needs to tell apart two unique indexes over the same fields, or a store cannot say which index clashed.

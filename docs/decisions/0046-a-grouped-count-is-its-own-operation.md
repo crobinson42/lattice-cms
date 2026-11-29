@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 strength: default
 date: 2026-11-27
 revisit: ts-pf can type a procedure's output from a scalar input, so `count` could take `groupBy` and still type both outputs exactly.
@@ -9,9 +9,9 @@ revisit: ts-pf can type a procedure's output from a scalar input, so `count` cou
 
 ## Decision
 
-- Every collection gets a generated `countBy`. It takes `{ field, where?, limit? }` and returns `{ groups: { key, count }[], more }`. It runs `read` access and the tenant clause, as `find` and `count` do. `Repo.countBy` is its trusted twin.
+- A collection with a CRUD slice has a generated `countBy`, when it exposes it ([0048](0048-a-collection-lists-the-operations-it-exposes.md)). It takes `{ field, where?, limit? }` and returns `{ groups: { key, count }[], more }`. It runs `read` access and the tenant clause, as `find` and `count` do. `Repo.countBy` is its trusted twin. It has the same default limit but no maximum, and it takes the tenant field.
 - `field` names a field of kind string, number, enum or boolean, or an array of string, number or enum. The system fields are not groupable.
-- `count` is the number of matching documents whose field holds `key`. An array counts each distinct element once per document. Missing, `null` and `[]` all count under `key: null`.
+- `count` is the number of matching documents whose field holds `key`. An array counts each distinct element once per document. Missing, `null`, `[]` and a `null` element all count under `key: null`.
 - Groups are sorted by count, highest first, then by key ascending, with `null` first. `limit` defaults to 1000, and 1000 is the most allowed. A result past the limit is cut there, and `more` is `true`.
 - A `field` or `where` on a field withheld from the caller is `VALIDATION`, as a `where` and `sort` are. The tenant field is `VALIDATION` unless the call bypasses tenancy, since any other caller sees only its own tenant.
 - `CollectionStore` gains `countBy`. MongoStore runs one aggregation: `$match`, `$project` and `$unwind` to each value's keys, then `$group`, `$sort` and `$limit`.

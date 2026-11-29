@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 strength: default
 date: 2026-11-27
 revisit: A product needs a value to be unique across tenants, such as a public handle, and a global collection cannot hold it.

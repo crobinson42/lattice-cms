@@ -1,8 +1,9 @@
 ---
-status: accepted
+status: superseded
 strength: default
 date: 2026-11-20
 revisit: Phase 2 exits with one internal tool in production.
+superseded_by: 0053
 ---
 
 # 0016. New internal tools adopt Lattice first

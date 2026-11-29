@@ -17,7 +17,7 @@ Status: before 1.0, and published to npm. File uploads are not built yet.
 
 - Design: [docs/architecture.md](docs/architecture.md)
 - Decisions in force: [docs/decisions/README.md](docs/decisions/README.md)
-- Current work: Phase 3 is done; the phases are in [docs/architecture.md](docs/architecture.md#phased-build-plan)
+- Current work: Phase 4 is done, and no later phase is planned; the phases are in [docs/architecture.md](docs/architecture.md#phased-build-plan)
 - Working on this repo, by hand or with an agent: [AGENTS.md](AGENTS.md)
 
 ## Getting started

@@ -20,16 +20,12 @@ Read the decision rules in [AGENTS.md](../../AGENTS.md#decisions) before you rel
 | [0010](0010-collection-events-stay-in-the-product.md) | Collection events stay inside the product | lock | Only with the maintainer. |
 | [0011](0011-no-read-events.md) | Reads are logged and traced, not published as events | default | A product needs an audit trail of reads. |
 | [0013](0013-zod-4-for-collection-schemas.md) | Collection schemas are Zod 4 | default | Standard Schema gains a way to extend and introspect object shapes. |
-| [0015](0015-versions-in-a-separate-collection.md) | Versions and drafts live in a separate collection | default | Phase 4 starts, or a product needs versions earlier. |
-| [0016](0016-new-internal-tools-first.md) | New internal tools adopt Lattice first | default | Phase 2 exits with one internal tool in production. |
-| [0017](0017-breaking-changes-are-free-before-1-0.md) | Before 1.0, breaking changes are free | lock | The first `@latticecms/*` release that another repository depends on. |
 | [0018](0018-methods-and-overrides-attach-in-the-framework.md) | Methods and overrides attach in the framework, not on the collection | default | hexok use case instances carry their class statics in their type, or TypeScript resolves a class whose base expression refers back to the value that names it. |
 | [0019](0019-hooks-are-before-change-and-after-read.md) | Collection hooks are `beforeChange` and `afterRead`, and only transform data | default | ts-pf can skip input validation per procedure, or a real case needs to reshape input that would fail the schema. |
 | [0020](0020-collection-events-join-the-app-catalog.md) | Collection events are classes on the collection, listed in the app's one catalog | default | A product needs to subscribe to every collection's events without listing them, or hexok publishers stop checking events against one catalog. |
 | [0021](0021-access-attaches-at-composition.md) | Access functions attach where the app composes, not on the collection | default | A collection needs access rules that do not depend on the app's actor, or TypeScript gains partial type argument inference so `collection<Actor>('posts', …)` infers the rest. |
 | [0022](0022-populated-reads-use-ts-pf-expandable-outputs.md) | Populated reads are typed by ts-pf expandable outputs | default | ts-pf declines expandable outputs, or its design cannot express a ref replaced inside a list (`find`'s `docs[]`). |
 | [0023](0023-access-reaches-use-cases-through-the-call-context.md) | Access reaches use cases through the call context, and repos take a required scope | default | hexok lets a guard add to the context that `execute` receives, or a second `Access` adapter needs more than actor, collection, action and create data. |
-| [0024](0024-tenant-bypass-is-decided-by-tenant-of.md) | The family's `tenantOf` decides a tenant bypass, and server code scopes by tenant explicitly | default | Support staff need to write across tenants, or an app needs a bypass decided by something the actor cannot carry. |
 | [0025](0025-mongo-store-owns-its-client.md) | `MongoStore` owns its client, and its tests run on mongodb-memory-server | default | Apps routinely need to share one MongoClient pool with other libraries in the same process, or mongodb-memory-server stops shipping a mongod for a platform the team develops on. |
 | [0026](0026-totals-come-from-a-count-procedure.md) | Totals come from a generated `count` procedure, not `find({ withTotal })` | default | ts-pf can make an output field required only when an input flag is set, or a client cannot afford a second call per page. |
 | [0027](0027-migrations-lock-in-the-database-they-migrate.md) | Migrations run forward only, from an explicit list, under a lease lock in their own database | default | hexok ships a general Lock port, or migrations must coordinate across more than one database. |
@@ -41,18 +37,10 @@ Read the decision rules in [AGENTS.md](../../AGENTS.md#decisions) before you rel
 | [0033](0033-the-catalog-carries-lattice-facts-and-the-admin-derives-its-ui.md) | The catalog carries Lattice's facts, and the admin derives its UI from the schema | default | An app needs a widget, title field or column that the schema cannot imply, or Zod's meta stops reaching the JSON Schema that ts-pf emits. |
 | [0034](0034-the-cli-edits-app-code-or-refuses-and-runs-built-code.md) | The CLI edits app code or refuses, and runs built code | default | Apps stop sharing one composition shape, Node loads an app's TypeScript as it is, or the walkthrough's empty-app setup grows past a page. |
 | [0035](0035-a-caller-cannot-update-a-field-withheld-from-it.md) | A caller cannot update a field withheld from it | default | An app needs a role that may set a field it may not read on an existing document, or a field rule needs separate read and write rules. |
-
-## Proposed
-
-These are not decided yet. Treat them as context, not rules.
-
-| ID | Decision | Strength | Revisit when |
-| --- | --- | --- | --- |
 | [0036](0036-an-override-can-call-the-generated-operation.md) | An override can call the generated operation it replaces | default | An override needs to change a generated operation's input or output schema, or hexok lets a use case call another's body without running its wrapper again. |
 | [0037](0037-an-optional-field-sorts-with-missing-values-last.md) | An optional field sorts, with missing values last | default | An app needs missing values first, or a store cannot page missing values without scanning the collection. |
 | [0038](0038-a-ref-names-its-target-by-slug-and-populated-reads-keep-their-type-slope.md) | A ref names its target by slug, and populated reads keep their type slope | default | A populated read's type cost hurts a real app (a type-check budget it cannot meet, or an editor that lags), or TypeScript changes how inferred intersections instantiate. |
 | [0039](0039-before-1-0-a-breaking-change-is-a-minor-release-with-a-migration.md) | Before 1.0, a breaking change is a minor release that says how to migrate | lock | Lattice reaches 1.0, or an app needs a fix on an older minor line. |
-| [0040](0040-repos-join-a-transaction-through-transaction.md) | Repos join a transaction through `transaction`, beside `repos` | default | A collection lives in a different store from another that one transaction writes, the outbox replaces held events, or apps compose use cases that each open a transaction. |
 | [0041](0041-repo-writes-take-a-condition-and-an-id.md) | Repo writes take a condition, and an insert takes an id | default | An app needs a condition on a generated update or delete from a client, or a conditional write that changes many rows at once. |
 | [0042](0042-conflict-names-the-clashing-fields.md) | CONFLICT names the clashing fields | default | A client needs to tell apart two unique indexes over the same fields, or a store cannot say which index clashed. |
 | [0043](0043-a-unique-index-can-skip-rows-without-a-value.md) | A unique index can skip rows without a value | default | A store cannot express a filter on presence, an app needs an index filtered on a value rather than on presence, or one needs a partial index that is not unique and a store whose planner uses it for a plain equality on the field. |
@@ -64,5 +52,13 @@ These are not decided yet. Treat them as context, not rules.
 | [0049](0049-server-fields-are-listed-and-numbered-by-the-store.md) | Server fields are a list, and the store counts their numbers | default | An update override must set a server field and keep the generated update. Or an app needs a sequence that is not a field, such as one number across two collections. |
 | [0050](0050-events-can-be-stored-in-an-outbox-with-the-write.md) | Events can be stored in an outbox with the write | default | One relay cannot keep up, an app needs events in order, a collection lives in another store than one that a transaction writes, or apps compose use cases that each open a transaction. |
 | [0051](0051-store-errors-carry-no-values.md) | Store errors carry no values | default | The driver can leave values out of its errors, or an app must handle a driver error by more than its name, code and labels. |
+| [0052](0052-versions-wait-for-a-product-that-needs-them.md) | Versions and drafts wait for a product that needs them, and live in a separate collection | default | A product needs versions or drafts. |
+| [0053](0053-each-product-decides-whether-to-adopt-lattice.md) | Each product decides whether to adopt Lattice, and Lattice plans no retrofit work | default | A product needs its existing repositories wrapped as a `CollectionStore`. |
 
-2 superseded records are history and not listed. Do not follow them.
+## Proposed
+
+These are not decided yet. Treat them as context, not rules.
+
+None.
+
+7 superseded records are history and not listed. Do not follow them.

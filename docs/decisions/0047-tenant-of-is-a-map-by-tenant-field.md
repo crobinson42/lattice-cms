@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 strength: default
 date: 2026-11-28
 revisit: Support staff need to write across tenants, an app needs a bypass decided by something the actor cannot carry, or a second app needs restrict, cascade or nullify between two tenant fields.
@@ -8,16 +8,18 @@ supersedes: 0024
 
 # 0047. `tenantOf` is a map by tenant field, and `tenancy.none` is no tenant
 
+Extends [0009](0009-strict-tenant-isolation-in-v1.md): a `tenantOf` entry returns `tenancy.bypass`. This replaces 0009's `tenancy.bypass(actor)`.
+
 ## Decision
 
 - **A call's tenant comes from the family, with one entry per tenant field.** `family({ tenantOf: { organizationId: (a) => … } })`. An entry returns a tenant id, `tenancy.bypass` for a platform actor, or `tenancy.none` for an actor with no tenant of that kind. Anything else fails the call. The actor schema validates the bypass flag. The edge sets it per request.
 - **A tenanted collection needs an entry for its field.** Without one, `.collection()` is a compile error and a throw. Only the map's own keys count.
 - **Access keeps one answer per field per call.** An answer for one field says nothing about another.
 - **`none` refuses.** Every valid call on the field's collections is `FORBIDDEN`, before any access function runs.
-- **A bypass reads only, on its own field's collections.** It has no tenant clause there. Generated create, update and delete are `FORBIDDEN`, and so are a repo's writes through its scope. The call's log line carries `tenancy: 'bypass'`, and each bypassed scope is logged with the actor, collection and action.
+- **A bypass reads only, on its own field's collections.** It has no tenant clause there. Generated create, update and delete, and a relation's `set`, are `FORBIDDEN`, and so are a repo's writes through its scope. The call's log line carries `tenancy: 'bypass'`, and each bypassed scope is logged with the actor, collection and action.
 - **Logs and spans carry the tenant of the call's own collection.** No other entry runs for them. A call on a global collection has none.
 - **Every scope carries the tenant clause.** `ctx.access.scope()` ANDs it with the access `Where`. The clause is not part of the access answer, so create is stamped too. The tenant field is in the output, `Doc` and `Where`, never in create or update input, and update never writes it.
-- **Server code says which tenant it works in.** `tenancy.scope(C, tenantId)` adds the tenant clause and no access, and stamps the tenant on insert. `unscoped` reads and writes across tenants, but it cannot insert into a tenanted collection. That is a compile error and a throw.
+- **Server code says which tenant it works in.** `tenancy.scope(C, tenantId)` adds the tenant clause and no access, and stamps the tenant on insert. `unscoped` reads and writes across tenants, but on a tenanted collection it cannot `insert` or take a number with `next`. That is a compile error and a throw.
 - **`onDelete` stays inside the parent's tenant, as [0028](0028-relations-delete-in-a-store-transaction-as-system-work.md) says.**
   - A `cascade` or `nullify` between two tenant fields throws at `build()`. The app does that work in a handler of `<parent>.deleted`.
   - `restrict` between two tenant fields keeps the parent's clause. When the fields hold different kinds of id that never share a value, it counts nothing, and the delete leaves the refs dangling.

@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 strength: default
 date: 2026-11-27
 revisit: An app needs a Lattice code to carry data of its own to its clients, and a declared app error cannot carry it.
@@ -10,8 +10,8 @@ revisit: An app needs a Lattice code to carry data of its own to its clients, an
 ## Decision
 
 - A `LatticeError` reaches a client with Lattice's code, message, status and data. The app's `errors.map` never sees one.
-- Lattice shapes a client's error once, in core: a `CONFLICT` leaves out the collection's tenant field.
-- `build().clientError(error)` gives an app's own router the same error the procedures send, and core exports `latticeErrors` for that router's `.errors()`. So a sign-in or public-read router answers in the same shape.
+- Lattice shapes a client's error once, in core: a `CONFLICT` leaves out the collection's tenant field, unless it is the only field ([0042](0042-conflict-names-the-clashing-fields.md)).
+- `build().clientError(error)` gives an app's own router the same error the procedures send, and core exports `latticeErrors` for that router's `.errors()`. `VALIDATION` is not in it: it is a ts-pf protocol code. So a sign-in or public-read router answers in the same shape.
 - An app that needs another answer throws its own declared error from an override or a method.
 
 ## Why

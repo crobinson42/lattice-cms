@@ -1,8 +1,9 @@
 ---
-status: accepted
+status: superseded
 strength: default
 date: 2026-11-21
 revisit: Support staff need to write across tenants, or an app needs a bypass decided by something the actor cannot carry.
+superseded_by: 0047
 ---
 
 # 0024. The family's `tenantOf` decides a tenant bypass, and server code scopes by tenant explicitly

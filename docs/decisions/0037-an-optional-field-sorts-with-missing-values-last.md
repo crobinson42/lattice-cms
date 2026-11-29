@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 strength: default
 date: 2026-11-25
 revisit: An app needs missing values first, or a store cannot page missing values without scanning the collection.

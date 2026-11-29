@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 strength: default
 date: 2026-11-28
 revisit: One relay cannot keep up, an app needs events in order, a collection lives in another store than one that a transaction writes, or apps compose use cases that each open a transaction.
@@ -8,11 +8,13 @@ supersedes: 0040
 
 # 0050. Events can be stored in an outbox with the write
 
+Extends [0020](0020-collection-events-join-the-app-catalog.md). [0010](0010-collection-events-stay-in-the-product.md)'s boundary is unchanged. With an outbox, an event leaves through the relay's `publish`, in place of the publisher port that both records name. `publish` is the app's code, and it must send the event only inside the product. Another product still gets a mapped integration message.
+
 ## Decision
 
-- `build({ events })` takes a publisher, or `outbox(DomainEvents)`, which is opt-in. With an outbox, a write and its events commit in one store transaction. Each event is a row in `_outbox`, with its payload as a JSON string. With a publisher, events publish after the write. One function, `committed`, does both.
-- `build()` and both factories give `transaction(async ({ repos, generated, events }) => …)`. All three are bound to the transaction's store. Only the overrides factory's `generated` has operations: the overridden ones. `Transaction<R, G, E>` names only what a use case needs. Its events and the generated ones are held for each attempt, in the order the calls finish. It resolves to what `work` returns. A use case's guards run outside it.
-- The store decides how atomic it is ([0028](0028-relations-delete-in-a-store-transaction-as-system-work.md)), so a standalone MongoDB keeps the gap. `work` may run more than once, so it holds no side effects. Without rollback, a throw keeps its writes and drops its events. A repo or generated call still running when `work` ends fails the transaction, which first waits for it to settle, with no limit. So does a generated call that failed after it wrote, or a write that failed with anything but a `LatticeError`, even when `work` catches it. Transactions do not nest: code inside one takes what `work` received.
+- `build({ events })` takes a publisher, or `outbox(DomainEvents)`, which is opt-in. With an outbox, a write and its events commit in one store transaction. Each event is a row in `_outbox`, with its payload as a JSON string. With a publisher, events publish after the write, or after the commit in a `transaction`. One function, `committed`, does both.
+- `build()` and both factories give `transaction(async ({ repos, generated, events }) => …)`. All three are bound to the transaction's store. `repos` has one per collection, and repos publish no events. Only the overrides factory's `generated` has operations: the overridden ones. `Transaction<R, G, E>` is exported and names only what a use case needs; `G` and `E` default to none. Events from `events.publish` and from generated operations are held for each attempt, in the order the calls finish. It resolves to what `work` returns. A use case called in `work` does not join, and neither does a publish on the app's own publisher: use `events`.
+- The store decides how atomic it is ([0028](0028-relations-delete-in-a-store-transaction-as-system-work.md)), so a standalone MongoDB keeps the gap. `work` may run more than once, so it holds no side effects. Without rollback, a throw keeps its writes and drops its events. A repo or generated call still running when `work` ends fails the transaction, which first waits for it to settle, with no limit. So does a generated call that failed after it wrote, or a write that failed with anything but a `LatticeError`, even when `work` catches it. On a store with transactions, so does a `CONFLICT` from a write in it: `MemoryStore` throws, and MongoDB runs `work` again until it times out. Let it end `work`. Transactions do not nest: code inside one takes what `work` received.
 - store-mongo's `OutboxRelay` publishes each row at least once, always with the same id, then deletes it. One relay works at a time, under a lease. A failed `publish`, or one over 10 seconds, is retried forever, up to a minute apart. New rows and retried ones are separate lists, each left at its first failure. So rows that failed before do not stop new ones, though a retry that times out delays them by up to 10 seconds, and new rows that all fail hold up the ones behind them. Order is approximate.
 - A slug cannot start with `_`.
 

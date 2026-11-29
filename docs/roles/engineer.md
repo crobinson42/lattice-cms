@@ -18,7 +18,7 @@ Wait for a `TASK` message. Then:
 
 1. Read the task, the decision records it lists, and the files it names. Read hexok and ts-pf source when their READMEs do not answer a question.
 2. Build exactly the task. Nothing outside its scope, no helpers or options it did not ask for.
-3. If the task, a decision record or existing code would force a workaround (a shim, a cast, `any`, a second code path, an optional parameter to dodge a refactor), stop and send `BLOCKED`. Do not build around it. Before 1.0 a refactor of earlier code is the expected fix ([0017](../decisions/0017-breaking-changes-are-free-before-1-0.md)); say which refactor you would make.
+3. If the task, a decision record or existing code would force a workaround (a shim, a cast, `any`, a second code path, an optional parameter to dodge a refactor), stop and send `BLOCKED`. Do not build around it. Before 1.0 a refactor of earlier code is the expected fix ([0039](../decisions/0039-before-1-0-a-breaking-change-is-a-minor-release-with-a-migration.md)); say which refactor you would make.
 4. Run `npm run lint && npm run type-check && npm run test && npm run build`. All four pass before you report `DONE`.
 5. Send the report to `lattice-orchestrator` with `SendMessage`, then stop and wait.
 

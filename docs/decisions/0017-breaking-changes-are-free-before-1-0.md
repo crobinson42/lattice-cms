@@ -1,8 +1,9 @@
 ---
-status: accepted
+status: superseded
 strength: lock
 date: 2026-11-20
 revisit: The first `@latticecms/*` release that another repository depends on.
+superseded_by: 0039
 ---
 
 # 0017. Before 1.0, breaking changes are free
