@@ -465,7 +465,7 @@ export class DomainEvents extends EventCatalog('domain-events', {
   postPublished: PostPublishedEvent,
 }) {}
 ```
-- Handlers are hexok `EventHandler` classes, subscribed in the worker with one consumer group per handler. Delivery is at least once, so a handler stays idempotent with an id from the event's own data, such as `deal.closed:<deal id>`. hexok gives `handle` only the event, so the outbox id reaches the app's subscriber, for its logs and spans, and not `handle`.
+- Handlers are hexok `EventHandler` classes, subscribed in the worker with one consumer group per handler. Delivery is at least once, so a handler stays idempotent with an id from the event's own data, such as `deal.closed:<deal id>`. Where the data has none, the app's subscriber can pass the outbox id to `handle` as a second argument, which the handler declares as optional. The crm's subscriber uses the id only in its logs and spans.
 - Collection events are domain events. They stay inside one product and may change with it.
 - Another product never subscribes to them. The app maps a domain event to a versioned `@hexok/integration-events` message at the edge.
 - Webhooks to customers are a handler that publishes through `@hexok/webhooks`, with its own webhook catalog, so internal fields never reach a customer endpoint.
@@ -653,7 +653,6 @@ Phase 0 needed one ts-pf fix, released in 0.5.2: client input is typed by the sc
 | Tracing port | hexok | Phase 2 (done) | No new package. Lattice calls `@opentelemetry/api` directly | The OTel API is already vendor-neutral and a no-op without an SDK, so an app can solve this today (gate question 2) |
 | Mongo client lifecycle | `@latticecms/store-mongo` | Phase 1 (done) | Kept in Lattice | Only the store uses it. Move to hexok when a second package needs it, the way `ioredis-lifecycle` was extracted |
 | Outbox relay | `@latticecms/store-mongo` | Phase 4 (done) | Kept in Lattice | It is Mongo-specific. `@hexok/integration-events` already accepts a stable `id` |
-| Pass delivery details, such as a message id, to `EventHandler.handle` | hexok | Nice to have | Build it | `handle` gets only the event, so an outbox id stops at the app's subscriber. A handler has to build a stable id from the event's data |
 | Middleware context narrowing | ts-pf (`Q4`, deferred to v2) | Nice to have | Wait for ts-pf v2 | Generated routers can declare the actor key up front, as ts-pf documents today |
 | Admin metadata on procedures | ts-pf | Phase 3 | Not needed | Procedure `.meta()` and Zod `.meta()` already flow into `catalog()` ([0033](decisions/0033-the-catalog-carries-lattice-facts-and-the-admin-derives-its-ui.md)) |
 | Named `EventClass<Token, Schema>` interface returned by `Event()` | hexok | Nice to have | Build it | `Event()` returns an anonymous class type, so a consumer's catalog `.d.ts` inlines every event class (3.8k lines for 10 events in `examples/crm`). A named type cuts that about 8 times for every hexok app. Lattice types `Collection.events` with it when released |
