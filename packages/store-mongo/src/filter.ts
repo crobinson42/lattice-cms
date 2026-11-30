@@ -37,13 +37,16 @@ function conditions(ops: FieldOps): [string, unknown][] {
     switch (op) {
       case 'eq':
       case 'ne':
-      case 'in':
-      case 'nin':
       case 'gt':
       case 'gte':
       case 'lt':
       case 'lte':
         out.push([`$${op}`, value]);
+        break;
+      case 'in':
+      case 'nin':
+        // A copy, as a call in a transaction may wait before it is sent.
+        out.push([`$${op}`, Array.isArray(value) ? [...value] : value]);
         break;
       case 'contains':
         // Case-insensitive and literal, never a pattern. A regex matches

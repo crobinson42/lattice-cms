@@ -27,6 +27,8 @@ import { databases } from './test/databases.js';
 
 const dbs = databases();
 const exporter = new InMemorySpanExporter();
+/** Each span's start and end, in order. Their times are too coarse to compare. */
+const steps: string[] = [];
 
 // An SDK for this file only, as in core's tracing tests.
 beforeAll(() => {
@@ -35,7 +37,15 @@ beforeAll(() => {
   );
   trace.setGlobalTracerProvider(
     new BasicTracerProvider({
-      spanProcessors: [new SimpleSpanProcessor(exporter)],
+      spanProcessors: [
+        new SimpleSpanProcessor(exporter),
+        {
+          onStart: (span) => void steps.push(`start ${span.name}`),
+          onEnd: (span) => void steps.push(`end ${span.name}`),
+          forceFlush: async () => {},
+          shutdown: async () => {},
+        },
+      ],
     }),
   );
 });
@@ -53,6 +63,7 @@ beforeEach(async () => {
   store = new MongoStore({ url: dbs.url, database });
   await store.start();
   exporter.reset();
+  steps.length = 0;
 });
 
 afterEach(async () => {
@@ -141,6 +152,27 @@ describe('MongoStore spans', () => {
     for (const secret of [4242.5, 4243.5, 'hunter2', 4000.5, 'acme-tenant']) {
       expect(reveals(recorded, secret)).toBe(false);
     }
+  });
+
+  it('keep each caller’s parent when a transaction’s calls wait their turn', async () => {
+    const tracer = trace.getTracer('test');
+    const within = <T>(name: string, work: () => Promise<T>) =>
+      tracer.startActiveSpan(name, (span) => work().finally(() => span.end()));
+    await store.transaction((inner) =>
+      Promise.all([
+        within('first', () => inner.count('deals')),
+        within('second', () => inner.get('deals', 'd1')),
+      ]),
+    );
+    expect(edges()).toEqual([
+      ['aggregate deals', 'first'],
+      ['first', 'transaction'],
+      ['find deals', 'second'],
+      ['second', 'transaction'],
+      ['transaction', undefined],
+    ]);
+    const second = steps.indexOf('start find deals');
+    expect(second).toBeGreaterThan(steps.indexOf('end aggregate deals'));
   });
 
   it('nest a transaction’s calls under one transaction span', async () => {

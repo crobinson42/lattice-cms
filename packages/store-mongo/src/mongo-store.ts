@@ -20,6 +20,7 @@ import { MongoStoreCallError, MongoStoreError, originalOf } from './errors.js';
 import { MongoDoc } from './mapper.js';
 import { MongoOperations } from './operations.js';
 import { traced } from './tracing.js';
+import { TransactionCalls } from './transaction-calls.js';
 
 export type MongoStoreOptions = {
   /** A `mongodb://` or `mongodb+srv://` connection string. */
@@ -235,9 +236,13 @@ export class MongoStore extends Adapter(CollectionStore) {
         | { readonly error: unknown; readonly given: unknown }
         | undefined;
       const attempt = async (session: ClientSession) => {
+        const calls = new TransactionCalls(session);
         try {
           return await work(
-            new TransactionStore(new MongoOperations(db, this.#docs, session)),
+            new TransactionStore(
+              new MongoOperations(db, this.#docs, calls),
+              calls,
+            ),
           );
         } catch (error) {
           // The driver decides whether to run `work` again by its own
@@ -245,6 +250,9 @@ export class MongoStore extends Adapter(CollectionStore) {
           const given = originalOf(error);
           failed = { error, given };
           throw given;
+        } finally {
+          // Before the driver commits, aborts or runs `work` again.
+          await calls.end();
         }
       };
       try {
@@ -270,7 +278,10 @@ export class MongoStore extends Adapter(CollectionStore) {
  * nested `transaction` joins it.
  */
 class TransactionStore extends Adapter(CollectionStore) {
-  constructor(private readonly operations: MongoOperations) {
+  constructor(
+    private readonly operations: MongoOperations,
+    private readonly calls: TransactionCalls,
+  ) {
     super();
   }
 
@@ -334,9 +345,10 @@ class TransactionStore extends Adapter(CollectionStore) {
     return this.operations.next(sequence, tenantId);
   }
 
-  override transaction<T>(
+  override async transaction<T>(
     work: (store: CollectionStore) => Promise<T>,
   ): Promise<T> {
+    this.calls.check();
     return work(this);
   }
 }

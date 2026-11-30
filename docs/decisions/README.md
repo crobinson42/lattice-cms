@@ -54,6 +54,7 @@ Read the decision rules in [AGENTS.md](../../AGENTS.md#decisions) before you rel
 | [0051](0051-store-errors-carry-no-values.md) | Store errors carry no values | default | The driver can leave values out of its errors, or an app must handle a driver error by more than its name, code and labels. |
 | [0052](0052-versions-wait-for-a-product-that-needs-them.md) | Versions and drafts wait for a product that needs them, and live in a separate collection | default | A product needs versions or drafts. |
 | [0053](0053-each-product-decides-whether-to-adopt-lattice.md) | Each product decides whether to adopt Lattice, and Lattice plans no retrofit work | default | A product needs its existing repositories wrapped as a `CollectionStore`. |
+| [0054](0054-a-store-takes-a-transactions-calls-together.md) | A store takes a transaction's calls together | default | The MongoDB driver supports calls at the same time in a transaction, or waiting in turn makes an app's transactions too slow. |
 
 ## Proposed
 
