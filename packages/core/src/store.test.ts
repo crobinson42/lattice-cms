@@ -81,6 +81,65 @@ describe('MemoryStore after a CONFLICT inside a transaction', () => {
   });
 });
 
+describe('a MemoryStore transaction that reuses a unique key', () => {
+  const m1 = { id: 'm1', organizationId: 'o', userId: 'u' };
+  const m2 = { ...m1, id: 'm2' };
+
+  async function members() {
+    const store = new MemoryStore();
+    await store.ensure('members', [
+      { fields: { organizationId: 1, userId: 1 }, unique: true },
+    ]);
+    await store.insert('members', m1);
+    return store;
+  }
+
+  it('inserts a new row with the key of one it removed', async () => {
+    const store = await members();
+
+    await store.transaction(async (tx) => {
+      expect(await tx.remove('members', 'm1')).toEqual(m1);
+      await tx.insert('members', m2);
+    });
+
+    expect(await store.getMany('members', ['m1', 'm2'])).toEqual([m2]);
+  });
+
+  it('gives the key back to the old row on a rollback', async () => {
+    const store = await members();
+
+    await expect(
+      store.transaction(async (tx) => {
+        await tx.remove('members', 'm1');
+        await tx.insert('members', m2);
+        throw new Error('failed');
+      }),
+    ).rejects.toThrow('failed');
+
+    expect(await store.getMany('members', ['m1', 'm2'])).toEqual([m1]);
+    await expect(store.insert('members', m2)).rejects.toMatchObject({
+      code: 'CONFLICT',
+    });
+  });
+
+  it('is CONFLICT without the remove', async () => {
+    const store = await members();
+
+    await expect(
+      store.transaction((tx) => tx.insert('members', m2)),
+    ).rejects.toMatchObject({
+      code: 'CONFLICT',
+      data: {
+        collection: 'members',
+        id: 'm2',
+        fields: ['organizationId', 'userId'],
+      },
+    });
+
+    expect(await store.getMany('members', ['m1', 'm2'])).toEqual([m1]);
+  });
+});
+
 // The store conformance suite runs these where MongoDB can: they are about
 // MemoryStore's own undo log and lock.
 describe('MemoryStore transactions', () => {

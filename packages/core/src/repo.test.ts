@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
   collection,
@@ -31,11 +31,11 @@ const Notes = collection('notes', {
 
 const noEvents = { publish: async (_event: object) => {} };
 
-function setup() {
+function setup(store = new MemoryStore()) {
   return framework({ family: Tenanted })
     .collection(Slots, { access: {} })
     .collection(Notes, { access: {} })
-    .build({ store: new MemoryStore(), events: noEvents }).repos;
+    .build({ store, events: noEvents }).repos;
 }
 
 describe('repo writes with a condition', () => {
@@ -136,6 +136,33 @@ describe('repo writes with a condition', () => {
         `a repo countBy on "slots": limit must be a positive integer, got ${limit}`,
       );
     }
+  });
+});
+
+// Apps rely on the write itself, not only on its result: see Repo.update in
+// docs/architecture.md.
+describe('repo update always sends its write', () => {
+  it.each([
+    ['a row', 's1', undefined],
+    ['no row with the id', 'nope', undefined],
+    ['a row that fails if', 's1', { status: { eq: 'booked' } }],
+  ] as const)('with an empty patch, for %s', async (_name, id, condition) => {
+    const store = new MemoryStore();
+    const { slots } = setup(store);
+    await slots.insert({ status: 'open', version: 1 }, unscoped, { id: 's1' });
+    const update = vi.spyOn(store, 'update');
+
+    await slots.update(
+      id,
+      {},
+      unscoped,
+      condition === undefined ? {} : { if: condition },
+    );
+
+    // A store may only read for a patch with no fields, so it needs this one.
+    expect(update.mock.calls).toEqual([
+      ['slots', id, { updatedAt: expect.any(String) }, condition],
+    ]);
   });
 });
 
