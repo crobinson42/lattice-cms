@@ -128,8 +128,9 @@ export abstract class CollectionStore extends Port('CollectionStore') {
   /**
    * Adds one to a counter and returns it: 1 the first time. Each pair of
    * `sequence` and `tenantId` is one counter; no tenant is a counter of its
-   * own. Calls at the same time get different numbers. In a transaction, a
-   * rollback gives the number back.
+   * own. In a transaction, a rollback gives the number back. Two calls get
+   * the same number only if the counter went back, such as after a rollback,
+   * a failover or a restore.
    */
   abstract next(sequence: string, tenantId?: string): Promise<number>;
   /**

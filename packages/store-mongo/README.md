@@ -70,6 +70,40 @@ Lattice uses `store.transaction(work)` for a delete that cascades or nullifies r
 - A standalone server has no transactions, so there `work` runs in order, on the store itself, without atomicity. Lattice's deletes write the parent last, so a failure partway leaves the parent in place, and the children already changed stay changed. Run production on a replica set; a single-node replica set is enough.
 - An index is never built inside a transaction, so `ensure` starts at once and is not part of one. Do not await it in `work`: a new index waits for a transaction that has read or written the collection.
 
+## Write concern
+
+A write concern says how many members must have a write before MongoDB confirms it. For repo writes and transactions, `MongoStore` uses the one in `url` or `client`. If neither sets one, MongoDB's default applies. [The relay](#the-outbox-relay) and [`migrate()`](#migrations) wait for a majority for some of their own writes.
+
+**MongoDB's default is not always `majority`.** It is `w: 1` on a replica set with two data members and an arbiter, for example. [MongoDB's rule](https://www.mongodb.com/docs/manual/reference/write-concern/#implicit-default-write-concern) covers other sets with arbiters, and an administrator can set another default. With `w: 1`, a failover can undo a write that succeeded. That includes a committed transaction and a number from `next`.
+
+**Before the app does something outside the database that it cannot undo,** such as deleting a file, wait for a majority to confirm what it relies on.
+
+If it relies on a write, set this on the store that makes the write, and act only after the call or the transaction resolves:
+
+```ts
+new MongoStore({ url, database, client: { writeConcern: { w: 'majority' } } });
+```
+
+If it relies on a read, such as one that finds no row with a file's key, that is not enough. Whatever the write concern, a read with MongoDB's default read concern, `local`, can see a write or a removal that a failover can still undo. A `majority` read outside a transaction can miss a new row that no majority has yet. Read in a [`transaction`](../core#transactions), on a store with both settings, through the `repos` that `work` receives. Other repos do not join it, so nothing waits for a majority. Act only after the transaction resolves. If it throws, do not act:
+
+```ts
+new MongoStore({
+  url,
+  database,
+  client: {
+    readConcern: { level: 'majority' },
+    writeConcern: { w: 'majority' },
+  },
+});
+```
+
+- With these settings, `w` replaces the one in `url`. The URL's `journal` and `wtimeoutMS` still apply.
+- `readConcernLevel` in `url` replaces the `readConcern` above, so remove it or set it to `majority`.
+- Set `w` itself. With only `journal` or `wtimeoutMS`, ordinary writes use the server's default `w`, which can be 1. The driver adds `w: 'majority'` only to a transaction's commit.
+- While no majority can confirm it, a write outside a transaction waits. `wtimeoutMS` limits the wait, and the call then fails. The timeout does not undo the write, but a failover still can.
+- `wtimeoutMS` also limits each wait for a commit. If a write concern is set without it, the driver uses 10 seconds. If none is set, the driver sends no limit with the first commit. After a timeout, the driver sends the commit again. It can also run `work` again, such as after a failover undoes the transaction. It stops starting these retries about two minutes after the transaction call began. If the call then fails, the transaction may still have committed.
+- After one of these errors, or a lost connection, the write may or may not be there, and a failover may still undo it. Do nothing outside the database that relies on the write, or on its absence.
+
 ## Sequences
 
 `repos.tickets.next('number', scope)` counts in the `_sequences` collection, with one document for each counter. Each call is one `findOneAndUpdate` with `$inc`, which creates the counter on its first call. Core's README has [the recipe](../core#numbering-documents).
@@ -79,7 +113,7 @@ Lattice uses `store.transaction(work)` for a delete that cascades or nullifies r
 | A tenanted collection's field | `JSON.stringify(['tickets.number', tenantId])` | The last number given |
 | A global collection's field | `JSON.stringify(['tickets.number'])` | The last number given |
 
-- In a transaction, the count commits or rolls back with it. On a standalone server nothing rolls back, so an insert that fails leaves a gap.
+- In a transaction, the count commits or rolls back with it. After a rollback, another call can get the same number. On a standalone server nothing rolls back, so an insert that fails leaves a gap.
 - A counter is one document. Transactions that count on the same one at the same time conflict, and the driver runs all but one again. So keep them short.
 - Inside a transaction, call `next` only on the repos it gives. A call on the outer repos is not part of the transaction, and it can wait for a transaction that has already counted on the same counter.
 - Core refuses a collection whose slug starts with `_`, so none can be `_sequences`.
