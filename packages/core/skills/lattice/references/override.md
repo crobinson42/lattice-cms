@@ -116,7 +116,7 @@ Give the values as the generated create's third argument. This one numbers each 
   }
 ```
 
-- `next` returns 1, 2 and so on for each tenant. Call it on the transaction's repos, so a create that fails gives its number back.
+- `next` returns 1, 2 and so on for each tenant. Call it on the transaction's repos, so a create that fails gives its number back. Another call can then get it, so do not use a number outside the database until the transaction commits. On MongoDB, a failover can undo any write or commit that no majority has confirmed, a `next` included, so also set write concern `majority`.
 - Parse `input` once, with `C.clientInput`. Give the same data to `ctx.access.scope(C, 'create', data)` and to the generated create. `scope` does not parse it.
 - Build it with the overrides factory's `transaction`, whose `work` receives `generated` with the operations the app overrides. Both it and the repos join the transaction. Never spread server values into `input`.
 

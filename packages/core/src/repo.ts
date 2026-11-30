@@ -105,11 +105,12 @@ export interface Repo<C extends AnyCollection> {
     options?: InsertOptions,
   ): Promise<Doc<C>>;
   /**
-   * The next number of `field`'s sequence: 1, then 2, and so on. Calls at
-   * the same time get different numbers. A tenanted collection counts apart
-   * for each tenant, so `scope` needs one. It stores nothing in a document:
-   * write the number in `field`. In a transaction, use its repos: a rollback
-   * gives the number back. Otherwise a number whose insert fails is skipped.
+   * The next number of `field`'s sequence: 1, then 2, and so on. A tenanted
+   * collection counts apart for each tenant, so `scope` needs one. It stores
+   * nothing in a document: write the number in `field`. In a transaction, use
+   * its repos. A rollback gives the number back, and another call can get
+   * it, so do not use it outside the database until the commit. Outside a
+   * transaction, a number whose insert fails is skipped.
    */
   next(
     field: C['serverFields'][number],
