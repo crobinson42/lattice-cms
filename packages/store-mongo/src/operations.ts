@@ -30,12 +30,13 @@ import {
 import { and, mongoField, toFilter, toSort } from './filter.js';
 import type { MongoDoc, MongoDocument } from './mapper.js';
 import { traced } from './tracing.js';
+import type { TransactionCalls } from './transaction-calls.js';
 
 /**
- * Every BSON type but null, undefined and array, for `Index.present`. A
- * partial filter cannot say `$ne: null`, and `$exists` keeps null. On an
- * array field, `$type` matches by element, so `[]` and `[null]` are left
- * out, as is an array of arrays.
+ * Every BSON type but null, array and the deprecated ones, such as
+ * undefined, for `Index.present`. A partial filter cannot say `$ne: null`,
+ * and `$exists` keeps null. On an array field, `$type` matches by element,
+ * so `[]` and `[null]` are left out, as is an array of arrays.
  */
 const valueTypes = [
   'double',
@@ -72,7 +73,7 @@ function counterId(sequence: string, tenantId: string | undefined): string {
 }
 
 /**
- * The port's operations on one database, optionally inside a session. The
+ * The port's operations on one database, optionally inside a transaction. The
  * store runs them without one, and a transaction's view of the store with
  * its session, so both share every query.
  */
@@ -82,9 +83,9 @@ export class MongoOperations {
   constructor(
     private readonly db: Db,
     private readonly docs: MongoDoc,
-    session?: ClientSession,
+    private readonly calls?: TransactionCalls,
   ) {
-    this.#session = session === undefined ? {} : { session };
+    this.#session = calls === undefined ? {} : { session: calls.session };
   }
 
   #collection(name: string): Collection<MongoDocument> {
@@ -109,6 +110,37 @@ export class MongoOperations {
     );
   }
 
+  /**
+   * One call that takes the session. It is traced, unless its transaction has
+   * ended.
+   *
+   * `prepare` runs now and returns what to send. In a transaction, the rest
+   * waits its turn, when the caller may have changed its arguments, so it
+   * must not read their objects or arrays. `in` and `nin` lists are copied.
+   * Other nested values are not: the driver reads them when it sends them,
+   * and only the driver knows how.
+   *
+   * There is no `await` before `run`, so the call has its place before `work`
+   * can end. A call must not make another one, which would wait for it.
+   */
+  #call<T>(
+    operation: string,
+    collection: string,
+    prepare: () => () => Promise<T>,
+  ): Promise<T> {
+    let send: () => Promise<T>;
+    try {
+      send = prepare();
+    } catch (error) {
+      // Thrown in its turn, for the same span and error as any failed call.
+      send = async () => {
+        throw error;
+      };
+    }
+    const call = () => this.#traced(operation, collection, send);
+    return this.calls === undefined ? call() : this.calls.run(call);
+  }
+
   async ensure(collection: string, indexes: readonly Index[]): Promise<void> {
     return this.#traced('createIndexes', collection, async () => {
       const target = this.#collection(collection);
@@ -117,7 +149,9 @@ export class MongoOperations {
       // declare, such as a TTL (85), an index that differs under the
       // default name (86), or a unique one over duplicates (11000). Changing
       // an index is a migration, so ensure never drops one. An index is never
-      // built inside a transaction, so it takes no session.
+      // built inside a transaction, so it takes no session. It does not wait
+      // its turn: a new index waits for a transaction that used the
+      // collection, which would then wait for this call.
       for (const index of indexes) {
         const keys = Object.fromEntries(
           Object.entries(index.fields).map(([field, direction]) => [
@@ -150,7 +184,9 @@ export class MongoOperations {
   }
 
   async find(query: FindQuery): Promise<Page> {
-    return this.#traced('find', query.collection, async () => {
+    const { collection } = query;
+    return this.#call('find', collection, () => {
+      const { limit } = query;
       const order = orderOf(query.sort, query.optional);
       // The keyset is a Where, so it is filtered like any other.
       const filter = and(
@@ -159,23 +195,27 @@ export class MongoOperations {
           ? undefined
           : toFilter(after(order, query.after)),
       );
-      // One more than the page tells whether another page follows.
-      const window = await this.#sorted(
-        query.collection,
-        filter,
-        order,
-        query.limit + 1,
+      const pastValues =
         query.after !== undefined &&
-          cursorValues(order, query.after)[0] === null,
-      );
-      const docs = window.slice(0, query.limit).map((doc) => this.#toDoc(doc));
-      const last = docs.at(-1);
-      return {
-        docs,
-        next:
-          window.length > query.limit && last !== undefined
-            ? encodeCursor(order, last)
-            : null,
+        cursorValues(order, query.after)[0] === null;
+      return async () => {
+        // One more than the page tells whether another page follows.
+        const window = await this.#sorted(
+          collection,
+          filter,
+          order,
+          limit + 1,
+          pastValues,
+        );
+        const docs = window.slice(0, limit).map((doc) => this.#toDoc(doc));
+        const last = docs.at(-1);
+        return {
+          docs,
+          next:
+            window.length > limit && last !== undefined
+              ? encodeCursor(order, last)
+              : null,
+        };
       };
     });
   }
@@ -280,60 +320,62 @@ export class MongoOperations {
   }
 
   async count(collection: string, where?: AnyWhere): Promise<number> {
-    return this.#traced('aggregate', collection, async () => {
-      return this.#collection(collection).countDocuments(
-        toFilter(where),
-        this.#session,
-      );
+    return this.#call('aggregate', collection, () => {
+      const filter = toFilter(where);
+      return () =>
+        this.#collection(collection).countDocuments(filter, this.#session);
     });
   }
 
   async countBy(query: CountByQuery): Promise<Groups> {
     const { collection, field, where, limit } = query;
-    return this.#traced('aggregate', collection, async () => {
-      const groups = await this.#collection(collection)
-        .aggregate<{ _id: Groups['groups'][number]['key']; count: number }>(
-          [
-            { $match: toFilter(where) },
-            // The keys a document counts under: each distinct element of an
-            // array, or the value. Missing, null and [] count under null.
-            {
-              $project: {
-                _id: 0,
-                keys: {
-                  $let: {
-                    vars: { value: `$${mongoField(field)}` },
-                    in: {
-                      $cond: [
-                        { $isArray: '$$value' },
-                        {
-                          $cond: [
-                            { $eq: [{ $size: '$$value' }, 0] },
-                            [null],
-                            { $setUnion: ['$$value', []] },
-                          ],
-                        },
-                        [{ $ifNull: ['$$value', null] }],
-                      ],
+    return this.#call('aggregate', collection, () => {
+      const filter = toFilter(where);
+      return async () => {
+        const groups = await this.#collection(collection)
+          .aggregate<{ _id: Groups['groups'][number]['key']; count: number }>(
+            [
+              { $match: filter },
+              // The keys a document counts under: each distinct element of an
+              // array, or the value. Missing, null and [] count under null.
+              {
+                $project: {
+                  _id: 0,
+                  keys: {
+                    $let: {
+                      vars: { value: `$${mongoField(field)}` },
+                      in: {
+                        $cond: [
+                          { $isArray: '$$value' },
+                          {
+                            $cond: [
+                              { $eq: [{ $size: '$$value' }, 0] },
+                              [null],
+                              { $setUnion: ['$$value', []] },
+                            ],
+                          },
+                          [{ $ifNull: ['$$value', null] }],
+                        ],
+                      },
                     },
                   },
                 },
               },
-            },
-            { $unwind: '$keys' },
-            { $group: { _id: '$keys', count: { $sum: 1 } } },
-            { $sort: { count: -1, _id: 1 } },
-            // One past the limit says whether there are more.
-            { $limit: limit + 1 },
-          ],
-          this.#session,
-        )
-        .toArray();
-      return {
-        groups: groups
-          .slice(0, limit)
-          .map(({ _id, count }) => ({ key: _id, count })),
-        more: groups.length > limit,
+              { $unwind: '$keys' },
+              { $group: { _id: '$keys', count: { $sum: 1 } } },
+              { $sort: { count: -1, _id: 1 } },
+              // One past the limit says whether there are more.
+              { $limit: limit + 1 },
+            ],
+            this.#session,
+          )
+          .toArray();
+        return {
+          groups: groups
+            .slice(0, limit)
+            .map(({ _id, count }) => ({ key: _id, count })),
+          more: groups.length > limit,
+        };
       };
     });
   }
@@ -343,12 +385,15 @@ export class MongoOperations {
     id: string,
     where?: AnyWhere,
   ): Promise<StoredDoc | null> {
-    return this.#traced('find', collection, async () => {
-      const doc = await this.#collection(collection).findOne(
-        byId(id, where),
-        this.#session,
-      );
-      return doc === null ? null : this.#toDoc(doc);
+    return this.#call('find', collection, () => {
+      const filter = byId(id, where);
+      return async () => {
+        const doc = await this.#collection(collection).findOne(
+          filter,
+          this.#session,
+        );
+        return doc === null ? null : this.#toDoc(doc);
+      };
     });
   }
 
@@ -357,24 +402,31 @@ export class MongoOperations {
     ids: readonly string[],
     where?: AnyWhere,
   ): Promise<StoredDoc[]> {
-    return this.#traced('find', collection, async () => {
-      const found = await this.#collection(collection)
-        .find(and({ _id: { $in: [...ids] } }, toFilter(where)), this.#session)
-        .toArray();
-      const byKey = new Map(found.map((doc) => [doc._id, doc]));
-      return ids.flatMap((id) => {
-        const doc = byKey.get(id);
-        return doc === undefined ? [] : [this.#toDoc(doc)];
-      });
+    return this.#call('find', collection, () => {
+      const wanted = [...ids];
+      const filter = and({ _id: { $in: wanted } }, toFilter(where));
+      return async () => {
+        const found = await this.#collection(collection)
+          .find(filter, this.#session)
+          .toArray();
+        const byKey = new Map(found.map((doc) => [doc._id, doc]));
+        return wanted.flatMap((id) => {
+          const doc = byKey.get(id);
+          return doc === undefined ? [] : [this.#toDoc(doc)];
+        });
+      };
     });
   }
 
   async insert(collection: string, doc: StoredDoc): Promise<void> {
-    return this.#traced('insert', collection, async () => {
+    return this.#call('insert', collection, () => {
       const target = this.#collection(collection);
-      await writing(collection, doc.id, () =>
-        target.insertOne(this.docs.toModel(doc), this.#session),
-      );
+      const model = this.docs.toModel(doc);
+      return async () => {
+        await writing(collection, model._id, () =>
+          target.insertOne(model, this.#session),
+        );
+      };
     });
   }
 
@@ -384,26 +436,28 @@ export class MongoOperations {
     patch: Patch,
     where?: AnyWhere,
   ): Promise<StoredDoc | null> {
-    return this.#traced('findAndModify', collection, async () => {
+    return this.#call('findAndModify', collection, () => {
       const target = this.#collection(collection);
       const filter = byId(id, where);
       const changes = updateOf(patch);
-      if (changes === undefined) {
-        const doc = await target.findOne(filter, this.#session);
+      return async () => {
+        if (changes === undefined) {
+          const doc = await target.findOne(filter, this.#session);
+          return doc === null ? null : this.#toDoc(doc);
+        }
+        const doc = await writing(collection, id, () =>
+          target.findOneAndUpdate(filter, changes, {
+            returnDocument: 'after',
+            ...this.#session,
+          }),
+        );
         return doc === null ? null : this.#toDoc(doc);
-      }
-      const doc = await writing(collection, id, () =>
-        target.findOneAndUpdate(filter, changes, {
-          returnDocument: 'after',
-          ...this.#session,
-        }),
-      );
-      return doc === null ? null : this.#toDoc(doc);
+      };
     });
   }
 
   async next(sequence: string, tenantId?: string): Promise<number> {
-    return this.#traced('findAndModify', sequences, async () => {
+    return this.#call('findAndModify', sequences, () => async () => {
       const counter = await this.db
         .collection<Counter>(sequences)
         .findOneAndUpdate(
@@ -423,12 +477,15 @@ export class MongoOperations {
     id: string,
     where?: AnyWhere,
   ): Promise<StoredDoc | null> {
-    return this.#traced('findAndModify', collection, async () => {
-      const doc = await this.#collection(collection).findOneAndDelete(
-        byId(id, where),
-        this.#session,
-      );
-      return doc === null ? null : this.#toDoc(doc);
+    return this.#call('findAndModify', collection, () => {
+      const filter = byId(id, where);
+      return async () => {
+        const doc = await this.#collection(collection).findOneAndDelete(
+          filter,
+          this.#session,
+        );
+        return doc === null ? null : this.#toDoc(doc);
+      };
     });
   }
 }

@@ -137,6 +137,10 @@ export abstract class CollectionStore extends Port('CollectionStore') {
    * on a throw, nothing. Each store makes it as atomic as it can. A store
    * without transactions runs `work` on itself, in order. A `transaction`
    * on the store `work` receives joins the outer one.
+   *
+   * Calls on that store may be made together, the first ones too. Core makes
+   * some calls together. A store whose database cannot run them together
+   * runs them one at a time.
    */
   abstract transaction<T>(
     work: (store: CollectionStore) => Promise<T>,
