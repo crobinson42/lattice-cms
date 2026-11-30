@@ -1,5 +1,13 @@
 # @latticecms/core
 
+## 0.13.6
+
+### Patch Changes
+
+- [#44](https://github.com/crobinson42/lattice-cms/pull/44) [`73f9468`](https://github.com/crobinson42/lattice-cms/commit/73f9468f72d058aa7dac1811eb33f80b89845e6e) Thanks [@crobinson42](https://github.com/crobinson42)! - Docs only. The `CollectionStore` port says that calls on a transaction's store may be made together, the first ones too. Core already makes some calls together. A store whose database cannot run them together runs them one at a time, as `MongoStore` now does. The README also says not to change a call's arguments until it settles.
+
+  The upload recipe has a new rule: `copy` throws if its result has no ETag. S3 can answer 200 with an error in the body, and the AWS SDK can miss it.
+
 ## 0.13.5
 
 ### Patch Changes
