@@ -1,6 +1,6 @@
 {
   "name": "@latticecms/store-mongo",
-  "version": "0.14.2",
+  "version": "0.14.3",
   "description": "The MongoDB CollectionStore for Lattice CMS.",
   "keywords": [
     "lattice",
@@ -54,7 +54,7 @@
   },
   "peerDependencies": {
     "@hexok/logger": "^0.2.0",
-    "@latticecms/core": "^0.13.6",
+    "@latticecms/core": "^0.13.7",
     "@opentelemetry/api": "^1.3.0",
     "hexok": "^2.2.8",
     "zod": "^4.1.0"
