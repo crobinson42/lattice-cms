@@ -1,5 +1,13 @@
 # @latticecms/store-mongo
 
+## 0.14.3
+
+### Patch Changes
+
+- [#46](https://github.com/crobinson42/lattice-cms/pull/46) [`a1cd22e`](https://github.com/crobinson42/lattice-cms/commit/a1cd22e6d73a9700901cdf663ba2646f9fa20b39) Thanks [@crobinson42](https://github.com/crobinson42)! - Docs only. The README has a section on write concern: where it comes from, what timeouts and errors mean, and what to set before the app does something outside the database that it cannot undo. MongoDB's default can be `w: 1` on a replica set with an arbiter. When such a step relies on a read, read in a transaction, through the `repos` that `work` receives, on a store with read and write concern `majority`. `readConcernLevel` in the URL replaces the `readConcern` in `client`. The README also says that after a rollback, another call can get the same number from `next`.
+- Updated dependencies [[`7a8f755`](https://github.com/crobinson42/lattice-cms/commit/7a8f755e8920362797e8bbcf2865838d71ee88e4)]:
+  - @latticecms/core@0.13.7
+
 ## 0.14.2
 
 ### Patch Changes
