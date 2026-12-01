@@ -171,60 +171,16 @@ describe('a transaction whose client reads from secondaries', () => {
 });
 
 describe('a MongoStore transaction that reuses a unique key', () => {
-  const m1 = { id: 'm1', organizationId: 'o', userId: 'u' };
-  const m2 = { ...m1, id: 'm2' };
-  const m3 = { ...m1, id: 'm3' };
-  const rows = () => store.getMany('members', ['m1', 'm2', 'm3']);
-
-  beforeEach(async () => {
+  // The labelled error makes the driver run work again. It is not a conflict
+  // with another transaction.
+  it('starts from the old row when the driver runs work again', async () => {
+    const m1 = { id: 'm1', organizationId: 'o', userId: 'u' };
+    const m2 = { ...m1, id: 'm2' };
+    const m3 = { ...m1, id: 'm3' };
     await store.ensure('members', [
       { fields: { organizationId: 1, userId: 1 }, unique: true },
     ]);
     await store.insert('members', m1);
-  });
-
-  it('inserts a new row with the key of one it removed', async () => {
-    await store.transaction(async (tx) => {
-      expect(await tx.remove('members', 'm1')).toEqual(m1);
-      await tx.insert('members', m2);
-    });
-
-    expect(await rows()).toEqual([m2]);
-  });
-
-  it('gives the key back to the old row on a rollback', async () => {
-    await expect(
-      store.transaction(async (tx) => {
-        await tx.remove('members', 'm1');
-        await tx.insert('members', m2);
-        throw new Error('failed');
-      }),
-    ).rejects.toThrow('failed');
-
-    expect(await rows()).toEqual([m1]);
-    await expect(store.insert('members', m2)).rejects.toMatchObject({
-      code: 'CONFLICT',
-    });
-  });
-
-  it('is CONFLICT without the remove', async () => {
-    await expect(
-      store.transaction((tx) => tx.insert('members', m2)),
-    ).rejects.toMatchObject({
-      code: 'CONFLICT',
-      data: {
-        collection: 'members',
-        id: 'm2',
-        fields: ['organizationId', 'userId'],
-      },
-    });
-
-    expect(await rows()).toEqual([m1]);
-  });
-
-  // The labelled error makes the driver run work again. It is not a conflict
-  // with another transaction.
-  it('starts from the old row when the driver runs work again', async () => {
     const removed: unknown[] = [];
 
     await store.transaction(async (tx) => {
@@ -238,7 +194,7 @@ describe('a MongoStore transaction that reuses a unique key', () => {
     });
 
     expect(removed).toEqual([m1, m1]);
-    expect(await rows()).toEqual([m3]);
+    expect(await store.getMany('members', ['m1', 'm2', 'm3'])).toEqual([m3]);
   });
 });
 

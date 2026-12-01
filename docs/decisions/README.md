@@ -56,6 +56,7 @@ Read the decision rules in [AGENTS.md](../../AGENTS.md#decisions) before you rel
 | [0053](0053-each-product-decides-whether-to-adopt-lattice.md) | Each product decides whether to adopt Lattice, and Lattice plans no retrofit work | default | A product needs its existing repositories wrapped as a `CollectionStore`. |
 | [0054](0054-a-store-takes-a-transactions-calls-together.md) | A store takes a transaction's calls together | default | The MongoDB driver supports calls at the same time in a transaction, or waiting in turn makes an app's transactions too slow. |
 | [0055](0055-the-app-chooses-its-write-concern.md) | The app chooses its write concern | default | An app loses a write it relied on because it did not set a write concern, or MongoDB's default becomes majority on every replica set. |
+| [0056](0056-insert-leaves-out-keys-set-to-undefined.md) | Insert leaves out keys set to undefined | default | A collection needs a required field that can hold `undefined`, or the stores get one rule for `undefined` inside a value. |
 
 ## Proposed
 

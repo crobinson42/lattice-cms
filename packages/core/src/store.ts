@@ -14,6 +14,18 @@ export type StoredDoc = {
 /** A shallow change to a document. A key set to undefined removes the field. */
 export type Patch = { readonly id?: never; readonly [field: string]: unknown };
 
+/**
+ * A copy of `doc` without its keys set to undefined: a stored row has none.
+ * Nested values keep theirs.
+ */
+export function withoutUndefined<D extends object>(doc: D): D {
+  const copy = { ...doc };
+  for (const [key, value] of Object.entries(copy)) {
+    if (value === undefined) Reflect.deleteProperty(copy, key);
+  }
+  return copy;
+}
+
 export type FindQuery = {
   readonly collection: string;
   readonly where?: AnyWhere;
@@ -111,8 +123,9 @@ export abstract class CollectionStore extends Port('CollectionStore') {
     where?: AnyWhere,
   ): Promise<StoredDoc[]>;
   /**
-   * Throws `CONFLICT` when the id exists, with `fields: ['id']`, or when a
-   * unique index would break, with that index's fields.
+   * Stores `doc` without its keys set to undefined, as `update` removes
+   * them. Throws `CONFLICT` when the id exists, with `fields: ['id']`, or
+   * when a unique index would break, with that index's fields.
    */
   abstract insert(collection: string, doc: StoredDoc): Promise<void>;
   /**
@@ -459,8 +472,9 @@ export class MemoryStore extends Adapter(CollectionStore) {
     if (this.rows(collection).has(doc.id)) {
       throw this.clash(collection, doc.id, ['id']);
     }
-    this.checkIndexes(collection, doc);
-    this.write(collection, doc.id, structuredClone(doc));
+    const row = withoutUndefined(doc);
+    this.checkIndexes(collection, row);
+    this.write(collection, row.id, structuredClone(row));
   }
 
   async update(
@@ -472,13 +486,9 @@ export class MemoryStore extends Adapter(CollectionStore) {
     this.live();
     const existing = this.visible(collection, id, where);
     if (existing === undefined) return null;
-    const fields = Object.entries({ ...existing, ...patch }).filter(
-      ([, value]) => value !== undefined,
+    const doc: StoredDoc = structuredClone(
+      withoutUndefined({ ...existing, ...patch, id }),
     );
-    const doc: StoredDoc = structuredClone({
-      ...Object.fromEntries(fields),
-      id,
-    });
     this.checkIndexes(collection, doc);
     this.write(collection, id, doc);
     return structuredClone(doc);
