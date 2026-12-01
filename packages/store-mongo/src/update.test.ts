@@ -1,9 +1,10 @@
 import { NoopLogger } from '@hexok/logger';
-import { collection, family, framework } from '@latticecms/core';
+import { collection, family, framework, unscoped } from '@latticecms/core';
 import { MongoClient } from 'mongodb';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { MongoStore } from './index.js';
+import { connectionOf } from './mongo-store.js';
 import { databases } from './test/databases.js';
 
 const dbs = databases();
@@ -31,7 +32,11 @@ let store: MongoStore;
 
 beforeEach(async () => {
   database = dbs.fresh();
-  store = new MongoStore({ url: dbs.url, database });
+  store = new MongoStore({
+    url: dbs.url,
+    database,
+    client: { monitorCommands: true },
+  });
   await store.start();
 });
 
@@ -75,4 +80,44 @@ describe('update on MongoStore', () => {
     expect(stored).not.toHaveProperty('email');
     expect(stored).toMatchObject({ name: 'Ada', phone: null });
   });
+});
+
+// Apps rely on the write itself, not only on its result: see Repo.update in
+// docs/architecture.md. The store only reads for a patch with no fields.
+describe('a repo update on MongoStore always sends its write', () => {
+  it.each([
+    ['a row', 'c1', undefined, 'c1'],
+    ['no row with the id', 'nope', undefined, undefined],
+    ['a row that fails if', 'c1', { name: { eq: 'Bob' } }, undefined],
+  ] as const)(
+    'with an empty patch, for %s',
+    async (_name, id, condition, updated) => {
+      const { repos } = framework({ family: AppUseCase })
+        .collection(Contacts, { access: {} })
+        .build({ store, events: { async publish(_event: object) {} } });
+      await repos.contacts.insert({ name: 'Ada' }, unscoped, { id: 'c1' });
+      const sent: unknown[] = [];
+      connectionOf(store).client.on(
+        'commandStarted',
+        ({ commandName, command }) => {
+          sent.push({ commandName, update: command.update });
+        },
+      );
+
+      const result = await repos.contacts.update(
+        id,
+        {},
+        unscoped,
+        condition === undefined ? {} : { if: condition },
+      );
+
+      expect(result?.id).toBe(updated);
+      expect(sent).toEqual([
+        {
+          commandName: 'findAndModify',
+          update: { $set: { updatedAt: expect.any(String) } },
+        },
+      ]);
+    },
+  );
 });
