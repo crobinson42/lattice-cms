@@ -139,6 +139,18 @@ const post = (id: string, fields: Record<string, unknown> = {}): StoredDoc => ({
   ...fields,
 });
 
+/** A row of one user in one organization: `memberKey` allows one of them. */
+const member = (id: string): StoredDoc => ({
+  id,
+  organizationId: 'o',
+  userId: 'u',
+});
+
+const memberKey: Index = {
+  fields: { organizationId: 1, userId: 1 },
+  unique: true,
+};
+
 const drafts = { status: { eq: 'draft' } };
 const published = { status: { eq: 'published' } };
 
@@ -253,7 +265,7 @@ function checkPages(
 
 /**
  * Eleven documents for sorts on optional fields: `due` is a date, null,
- * missing or explicitly undefined, and `note` a string, null or missing,
+ * missing or inserted as undefined, and `note` a string, null or missing,
  * with ties on each; `rank` is a required number that ties.
  */
 const dated: readonly StoredDoc[] = [
@@ -333,6 +345,20 @@ export const storeCases: readonly StoreCase[] = [
         null,
         'get from another collection',
       );
+    },
+  },
+  {
+    name: 'insert leaves out keys set to undefined, and keeps the argument and other values',
+    async run(store) {
+      const values = { body: null, flag: false, n: 0, note: '', tags: [] };
+      const doc = post('p1', { ...values, gone: undefined });
+      await store.insert('m_undefined', doc);
+      same(
+        await store.get('m_undefined', 'p1'),
+        post('p1', values),
+        'the stored doc',
+      );
+      same(doc, post('p1', { ...values, gone: undefined }), 'the argument');
     },
   },
   {
@@ -1000,6 +1026,71 @@ export const storeCases: readonly StoreCase[] = [
         ).docs,
         [post('p1'), post('p2')],
         'the documents after the rollback',
+      );
+    },
+  },
+  {
+    name: 'a transaction inserts a row with the unique key of one it removed',
+    async run(store) {
+      await store.ensure('x_reuse', [memberKey]);
+      await store.insert('x_reuse', member('m1'));
+      await store.transaction(async (tx) => {
+        same(await tx.remove('x_reuse', 'm1'), member('m1'), 'the removed doc');
+        await tx.insert('x_reuse', member('m2'));
+      });
+      same(
+        await store.getMany('x_reuse', ['m1', 'm2']),
+        [member('m2')],
+        'the rows after the commit',
+      );
+    },
+  },
+  {
+    name: 'a rollback gives a reused unique key back to the removed row',
+    needs: ['transactions'],
+    async run(store) {
+      await store.ensure('x_reuse_back', [memberKey]);
+      await store.insert('x_reuse_back', member('m1'));
+      const failure = new Error('failed');
+      const error = await rejection(
+        store.transaction(async (tx) => {
+          await tx.remove('x_reuse_back', 'm1');
+          await tx.insert('x_reuse_back', member('m2'));
+          throw failure;
+        }),
+        'the transaction',
+      );
+      same(error === failure, true, 'the work’s own error');
+      same(
+        await store.getMany('x_reuse_back', ['m1', 'm2']),
+        [member('m1')],
+        'the rows after the rollback',
+      );
+      await conflict(
+        store.insert('x_reuse_back', member('m2')),
+        'x_reuse_back',
+        'm2',
+        Object.keys(memberKey.fields),
+        'insert m2 after the rollback',
+      );
+    },
+  },
+  {
+    name: 'a transaction that inserts a row with the unique key of one it kept is CONFLICT',
+    async run(store) {
+      await store.ensure('x_reuse_kept', [memberKey]);
+      await store.insert('x_reuse_kept', member('m1'));
+      await conflict(
+        store.transaction((tx) => tx.insert('x_reuse_kept', member('m2'))),
+        'x_reuse_kept',
+        'm2',
+        Object.keys(memberKey.fields),
+        'insert m2 without removing m1',
+      );
+      same(
+        await store.getMany('x_reuse_kept', ['m1', 'm2']),
+        [member('m1')],
+        'the rows after the conflict',
       );
     },
   },

@@ -278,6 +278,32 @@ describe('set', () => {
     expect((await a.posts.categories.list({ id: post.id })).docs).toEqual([]);
   });
 
+  it('leaves out a new link’s fields set to undefined, in the result, the row and the event', async () => {
+    const { a, post, c1, repos, published } = await seeded();
+
+    const { docs } = await a.posts.categories.set({
+      id: post.id,
+      links: [{ categoriesId: c1.id, isPrimary: undefined }],
+    });
+
+    const expected = {
+      id: expect.any(String),
+      postsId: post.id,
+      categoriesId: c1.id,
+      sortOrder: 0,
+      organizationId: 'A',
+      createdAt: expect.any(String),
+      updatedAt: expect.any(String),
+    };
+    expect(docs).toStrictEqual([expected]);
+    expect(
+      await repos.post_categories.get(docs[0]?.id ?? '', unscoped),
+    ).toStrictEqual(expected);
+    expect(published.map(({ payload }) => payload.doc)).toStrictEqual([
+      expected,
+    ]);
+  });
+
   it('refuses a repeated target and more than 1000 links with VALIDATION', async () => {
     const { a, post, c1 } = await seeded();
 

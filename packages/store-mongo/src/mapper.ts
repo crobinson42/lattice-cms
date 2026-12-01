@@ -13,14 +13,18 @@ export type MongoDocument = z.output<typeof mongoDoc>;
 
 /**
  * Maps a `StoredDoc` to its Mongo document and back. Only `id` moves; every
- * other field keeps its name and value. Each direction builds a new object,
- * so the driver's insert, which adds `_id` to what it is given, never
- * touches the caller's document.
+ * other field keeps its name and value. A key set to undefined is left out,
+ * because the driver would store it as null. Each direction builds a new
+ * object, so the driver's insert, which adds `_id` to what it is given,
+ * never touches the caller's document.
  */
 export class MongoDoc extends Mapper('mongo.StoredDoc', storedDoc, mongoDoc) {
   protected fromSource(doc: StoredDoc): MongoDocument {
     const { id, ...fields } = doc;
-    return { ...fields, _id: id };
+    const values = Object.entries(fields).filter(
+      ([, value]) => value !== undefined,
+    );
+    return { ...Object.fromEntries(values), _id: id };
   }
 
   protected toSource(doc: MongoDocument): StoredDoc {

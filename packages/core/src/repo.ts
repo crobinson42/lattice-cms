@@ -4,7 +4,13 @@ import type { AnyCollection } from './collection.js';
 import { LatticeError, parse } from './errors.js';
 import { type GroupableField, type GroupsOf, maxGroups } from './group.js';
 import { defaultLimit, defaultSort, keyOf, type Sort } from './sort.js';
-import type { CollectionStore, FindQuery, Patch, StoredDoc } from './store.js';
+import {
+  type CollectionStore,
+  type FindQuery,
+  type Patch,
+  type StoredDoc,
+  withoutUndefined,
+} from './store.js';
 import { type Scope, type TenantField, withoutTenant } from './tenancy.js';
 import {
   type AnyWhere,
@@ -207,14 +213,16 @@ function writable(
 
 /**
  * A new document: `data` with an `id`, `createdAt` and `updatedAt`. The id
- * is a new UUID unless server code gave one.
+ * is a new UUID unless server code gave one. A key set to undefined is left
+ * out, as the store's insert does, so the document and its event have the
+ * same top-level keys as the row.
  */
 export function stamped<D extends object>(
   data: D,
   id: string = crypto.randomUUID(),
 ) {
   const now = new Date().toISOString();
-  return { ...data, id, createdAt: now, updatedAt: now };
+  return withoutUndefined({ ...data, id, createdAt: now, updatedAt: now });
 }
 
 /** A given id, which must be a non-empty string, as a UUID is. */

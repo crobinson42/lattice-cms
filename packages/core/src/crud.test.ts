@@ -499,6 +499,154 @@ describe('a patch never applies a default', () => {
   );
 });
 
+describe('a new document leaves out keys set to undefined', () => {
+  const Profiles = collection('profiles', {
+    schema: z.object({
+      name: z.string(),
+      avatar: z.string().optional(),
+      bio: z.string().nullish(),
+      phone: z.string().nullable(),
+      visits: z.number(),
+      // Only a top-level key is left out.
+      links: z.object({ site: z.string().optional() }),
+    }),
+  });
+
+  const ada = {
+    name: 'Ada',
+    avatar: undefined,
+    bio: undefined,
+    phone: null,
+    visits: 0,
+    links: { site: undefined },
+  };
+
+  function profiles(beforeChange?: (data: object) => object) {
+    const store = new MemoryStore();
+    const published: unknown[] = [];
+    const { app, repos } = framework({ family: AppUseCase })
+      .collection(
+        Profiles.hooks({
+          beforeChange: ({ data }) => ({ ...data, ...beforeChange?.(data) }),
+        }),
+        { access: allowAll },
+      )
+      .build({
+        store,
+        events: {
+          async publish(event: { readonly payload: unknown }) {
+            published.push(event.payload);
+          },
+        },
+      });
+    const local = createLocalClient(app, { context: callContext() });
+    return { store, published, local, repos };
+  }
+
+  /** The whole document, with only the keys it should have. */
+  const expected = {
+    id: expect.any(String),
+    name: 'Ada',
+    phone: null,
+    visits: 0,
+    links: { site: undefined },
+    createdAt: expect.any(String),
+    updatedAt: expect.any(String),
+  };
+
+  it('create returns, stores and publishes the same keys', async () => {
+    const { local, store, published } = profiles();
+
+    const created = await local.profiles.create(ada);
+
+    expect(created).toStrictEqual(expected);
+    expect(await store.get('profiles', created.id)).toStrictEqual(expected);
+    expect(published).toStrictEqual([
+      { doc: expected, actorId: expect.anything() },
+    ]);
+    const { created: Created } = Profiles.events;
+    expect(Created.parse(published[0]).payload.doc).toStrictEqual(expected);
+    const sent: unknown = JSON.parse(JSON.stringify(published[0]));
+    expect(Created.parse(sent).payload.doc).not.toHaveProperty('avatar');
+    // The caller's own object is left alone.
+    expect(Object.keys(ada)).toContain('avatar');
+  });
+
+  it('and so do the keys a beforeChange hook sets', async () => {
+    const { local, store, published } = profiles(() => ({
+      avatar: undefined,
+    }));
+
+    const created = await local.profiles.create({ ...ada, avatar: 'a.png' });
+
+    expect(created).toStrictEqual(expected);
+    expect(await store.get('profiles', created.id)).toStrictEqual(expected);
+    expect(published).toMatchObject([{ doc: { id: created.id } }]);
+    expect(published[0]).not.toHaveProperty('doc.avatar');
+  });
+
+  it('Repo.insert returns and stores the same keys', async () => {
+    const { repos, store } = profiles();
+
+    const created = await repos.profiles.insert(ada, unscoped);
+
+    expect(created).toStrictEqual(expected);
+    expect(await store.get('profiles', created.id)).toStrictEqual(expected);
+    expect(Object.keys(ada)).toContain('avatar');
+  });
+
+  // A required z.unknown() takes an undefined and refuses a missing key. A
+  // field that may have no value is optional, as z.unknown().optional().
+  it('a required z.unknown() given undefined has no value, so the next update must set it', async () => {
+    const Settings = collection('settings', {
+      schema: z.object({ name: z.string(), value: z.unknown() }),
+    });
+    const published: unknown[] = [];
+    const { app } = framework({ family: AppUseCase })
+      .collection(Settings, { access: allowAll })
+      .build({
+        store: new MemoryStore(),
+        events: {
+          async publish(event: { readonly payload: unknown }) {
+            published.push(event.payload);
+          },
+        },
+      });
+    const local = createLocalClient(app, { context: callContext() });
+
+    const created = await local.settings.create({
+      name: 'theme',
+      value: undefined,
+    });
+
+    expect(created).not.toHaveProperty('value');
+    expect(() => Settings.events.created.parse(published[0])).toThrow(
+      expect.objectContaining({ code: 'VALIDATION' }),
+    );
+    // With ts-pf's output checks, which are off by default, create fails
+    // after its row is stored, and so does each read of that row.
+    const checked = createLocalClient(app, {
+      context: callContext(),
+      validation: { output: true },
+    });
+    const internal = { code: 'INTERNAL' };
+    await expect(
+      checked.settings.create({ name: 'size', value: undefined }),
+    ).rejects.toMatchObject(internal);
+    expect((await local.settings.find({})).docs).toHaveLength(2);
+    await expect(
+      checked.settings.get({ id: created.id }),
+    ).rejects.toMatchObject(internal);
+
+    await expect(
+      local.settings.update({ id: created.id, name: 'colors' }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect(
+      await local.settings.update({ id: created.id, value: 'dark' }),
+    ).toMatchObject({ name: 'theme', value: 'dark' });
+  });
+});
+
 describe('null in a patch clears an optional field', () => {
   const Contacts = collection('contacts', {
     schema: z.object({
