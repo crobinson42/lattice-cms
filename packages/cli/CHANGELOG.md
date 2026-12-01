@@ -1,5 +1,17 @@
 # @latticecms/cli
 
+## 0.12.0
+
+### Minor Changes
+
+- [#53](https://github.com/crobinson42/lattice-cms/pull/53) [`12f3a23`](https://github.com/crobinson42/lattice-cms/commit/12f3a233232be71b40a077f40d8e301876aa4b0e) Thanks [@crobinson42](https://github.com/crobinson42)! - Takes `@latticecms/core` 0.14 and `@latticecms/store-mongo` 0.15, whose inserts leave out keys set to `undefined`. The cli itself does not change.
+
+### Patch Changes
+
+- Updated dependencies [[`12f3a23`](https://github.com/crobinson42/lattice-cms/commit/12f3a233232be71b40a077f40d8e301876aa4b0e)]:
+  - @latticecms/core@0.14.0
+  - @latticecms/store-mongo@0.15.0
+
 ## 0.11.0
 
 ### Minor Changes
