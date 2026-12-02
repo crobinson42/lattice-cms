@@ -146,11 +146,15 @@ describe('contacts in a browser', () => {
     await expect.poll(() => select.inputValue()).toBe(name);
   }
 
-  const names = (page: Page, table: string) =>
-    page
+  // A list's skeleton is a table of the same name with empty rows, marked
+  // aria-busy. A count can show before the rows load, so read only the real one.
+  const names = async (page: Page, table: string) => {
+    const loaded = page
       .getByRole('table', { name: table })
-      .locator('tbody tr td:first-child')
-      .allTextContents();
+      .and(page.locator(':not([aria-busy])'));
+    await loaded.waitFor();
+    return loaded.locator('tbody tr td:first-child').allTextContents();
+  };
 
   it('lists and searches contacts, each with their company', async () => {
     const page = await signedIn('/contacts');
