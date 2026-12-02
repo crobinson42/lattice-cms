@@ -4,6 +4,7 @@ export {
   type Migration,
   type MigrationContext,
   migrate,
+  pendingMigrations,
   type Ran,
 } from './migrate.js';
 export { MigrationError } from './migration-error.js';

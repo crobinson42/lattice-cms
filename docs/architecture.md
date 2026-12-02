@@ -314,7 +314,7 @@ Pagination is cursor-based ([0008](decisions/0008-cursor-pagination.md)): `limit
 ### Indexes and migrations
 
 - Indexes are declared on the collection. `ensure()` creates missing ones at startup and never drops one.
-- Data migrations are `{ id, name, up({ db, session?, signal, logger }) }` objects in an explicit list. `migrate(store, migrations, { logger })` from store-mongo runs the pending ones in order, forward only, and `lattice migrate` calls it. A `_migrations` collection records what ran. A lease lock in `_migrations_lock` stops two processes running them at once; the second waits ([0027](decisions/0027-migrations-lock-in-the-database-they-migrate.md)).
+- Data migrations are `{ id, name, up({ db, session?, signal, logger }) }` objects in an explicit list. `migrate(store, migrations, { logger })` from store-mongo runs the pending ones in order, forward only, and `lattice migrate` calls it. A `_migrations` collection records what ran. A lease lock in `_migrations_lock` stops two processes running them at once; the second waits ([0027](decisions/0027-migrations-lock-in-the-database-they-migrate.md)). A migration is pending when its id has no record. `pendingMigrations(store, migrations)` lists the pending ones after the same checks, with no lock and no writes, so a process can refuse to start until a deploy step migrates.
 - There is no schema migration step for Mongo. A breaking field change is a data migration.
 
 ## Relations

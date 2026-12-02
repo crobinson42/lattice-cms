@@ -14,7 +14,9 @@ import {
   type Migration,
   MigrationError,
   MongoStore,
+  MongoStoreError,
   migrate,
+  pendingMigrations,
 } from './index.js';
 import { connectionOf } from './mongo-store.js';
 import { databases } from './test/databases.js';
@@ -623,5 +625,106 @@ describe('the counters of next', () => {
       { _id: '["tickets.number","org_2"]', value: 4 },
       { _id: '["tickets.number","org_3"]', value: 1 },
     ]);
+  });
+});
+
+describe('pendingMigrations', () => {
+  /** The collection names of the test's database. */
+  const collections = async () =>
+    (await db().listCollections({}, { nameOnly: true }).toArray())
+      .map(({ name }) => name)
+      .sort();
+
+  it('lists every migration of a fresh database, in order, and writes nothing', async () => {
+    const log: number[] = [];
+
+    const pending = await pendingMigrations(store, [
+      step(1, log),
+      step(2, log),
+    ]);
+
+    expect(pending).toEqual([
+      { id: 1, name: 'step-1' },
+      { id: 2, name: 'step-2' },
+    ]);
+    expect(log).toEqual([]);
+    expect(await collections()).toEqual([]);
+  });
+
+  it('lists only the migrations appended since the last run, and none once they ran', async () => {
+    const log: number[] = [];
+    await migrate(store, [step(1, log)], { logger: new MemoryLogger() });
+    const list = [step(1, log), step(2, log), step(3, log)];
+
+    expect(await pendingMigrations(store, list)).toEqual([
+      { id: 2, name: 'step-2' },
+      { id: 3, name: 'step-3' },
+    ]);
+    await migrate(store, list, { logger: new MemoryLogger() });
+    expect(await pendingMigrations(store, list)).toEqual([]);
+  });
+
+  it('runs migrate’s checks of the list and of the records', async () => {
+    const log: number[] = [];
+    await migrate(store, [step(1, log), step(2, log)], {
+      logger: new MemoryLogger(),
+    });
+
+    expect(
+      await codeOf(pendingMigrations(store, [step(1, log), step(3, log)])),
+    ).toBe('Gap');
+    expect(
+      await codeOf(
+        pendingMigrations(store, [step(1, log), step(1, log, 'again')]),
+      ),
+    ).toBe('Duplicate');
+    expect(await codeOf(pendingMigrations(store, [step(1, log)]))).toBe(
+      'Unknown',
+    );
+    expect(
+      await codeOf(
+        pendingMigrations(store, [step(1, log, 'renamed'), step(2, log)]),
+      ),
+    ).toBe('Renamed');
+  });
+
+  it('does not wait for another process’s lease', async () => {
+    await db()
+      .collection<Lease>('_migrations_lock')
+      .insertOne({
+        _id: 'migrations',
+        token: 'other',
+        acquiredAt: new Date(),
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+
+    expect(await pendingMigrations(store, [step(1, [])])).toEqual([
+      { id: 1, name: 'step-1' },
+    ]);
+  });
+
+  it('lists a migration whose record was deleted, which the next migrate runs again', async () => {
+    const log: number[] = [];
+    const list = [step(1, log), step(2, log), step(3, log)];
+    await migrate(store, list, { logger: new MemoryLogger() });
+    await db().collection<{ _id: number }>('_migrations').deleteOne({ _id: 2 });
+    log.length = 0;
+
+    expect(await pendingMigrations(store, list)).toEqual([
+      { id: 2, name: 'step-2' },
+    ]);
+    const { ran } = await migrate(store, list, { logger: new MemoryLogger() });
+    expect(ran.map(({ id }) => id)).toEqual([2]);
+    expect(log).toEqual([2]);
+  });
+
+  it('is NotStarted before the store starts', async () => {
+    const idle = new MongoStore({ url: dbs.url, database });
+
+    const error = await pendingMigrations(idle, [step(1, [])]).catch(
+      (caught: unknown) => caught,
+    );
+
+    expect(MongoStoreError.is(error) && error.code).toBe('NotStarted');
   });
 });

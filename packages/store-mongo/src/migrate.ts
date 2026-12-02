@@ -1,5 +1,5 @@
 import type { Logger } from '@hexok/logger';
-import type { ClientSession, Db } from 'mongodb';
+import type { ClientSession, Collection, Db } from 'mongodb';
 import { type Lock, leaseLock } from './lease.js';
 import { MigrationError } from './migration-error.js';
 import { connectionOf, type MongoStore } from './mongo-store.js';
@@ -87,6 +87,51 @@ function checkRecords(
   }
 }
 
+/**
+ * `_migrations`, read on the primary with a majority, whatever the app's
+ * client does: a record read from a secondary can be missing, and one a
+ * failover undoes is missing from then on. Either way its migration would
+ * count as pending.
+ */
+function recordsOf(db: Db): Collection<MigrationRecord> {
+  return db.collection<MigrationRecord>('_migrations', {
+    readConcern: { level: 'majority' },
+    readPreference: 'primary',
+    writeConcern: { w: 'majority' },
+  });
+}
+
+/**
+ * The listed migrations with no record, in id order, after the records'
+ * checks. By id, not by count, so a missing record cannot hide a migration.
+ */
+async function unrecorded(
+  migrations: readonly Migration[],
+  records: Collection<MigrationRecord>,
+): Promise<Migration[]> {
+  const recorded = await records.find().sort({ _id: 1 }).toArray();
+  checkRecords(migrations, recorded);
+  const ran = new Set(recorded.map(({ _id }) => _id));
+  return migrations.filter(({ id }) => !ran.has(id));
+}
+
+/**
+ * The listed migrations that have not run, in id order. It runs `migrate`'s
+ * checks of the list and of the records, takes no lock and writes nothing,
+ * so a process that leaves migrating to a deploy step can refuse to start
+ * while one is pending. The store must be started. A migration another
+ * process is running still counts as pending until its record is written.
+ */
+export async function pendingMigrations(
+  store: MongoStore,
+  migrations: readonly Migration[],
+): Promise<readonly { readonly id: number; readonly name: string }[]> {
+  const { db } = connectionOf(store);
+  checkList(migrations);
+  const pending = await unrecorded(migrations, recordsOf(db));
+  return pending.map(({ id, name }) => ({ id, name }));
+}
+
 /** Whether the deployment runs transactions: a replica set or a mongos. */
 async function hasTransactions(db: Db): Promise<boolean> {
   const hello = await db.admin().command({ hello: 1 });
@@ -122,25 +167,16 @@ export async function migrate(
           : { heldSince: heldSince.toISOString() }),
       }),
   });
-  // Whatever the app's client does: a record read from a secondary can be
-  // missing, and one a failover undoes is missing from then on. Either way
-  // its migration would run again.
-  const records = db.collection<MigrationRecord>('_migrations', {
-    readConcern: { level: 'majority' },
-    readPreference: 'primary',
-    writeConcern: { w: 'majority' },
-  });
+  const records = recordsOf(db);
 
   return lock.run(async ({ signal, held }) => {
-    const recorded = await records.find().sort({ _id: 1 }).toArray();
-    checkRecords(migrations, recorded);
-    const pending = migrations.slice(recorded.length);
+    const pending = await unrecorded(migrations, records);
     const transactional = pending.find((migration) => migration.transaction);
     if (transactional !== undefined && !(await hasTransactions(db))) {
       throw MigrationError.NoTransactions({ id: transactional.id });
     }
     if (pending.length === 0) {
-      logger.info('migrations up to date', { last: recorded.length });
+      logger.info('migrations up to date', { last: migrations.length });
       return { ran: [] };
     }
 
