@@ -1,5 +1,16 @@
 # @latticecms/store-mongo
 
+## 0.15.1
+
+### Patch Changes
+
+- [#55](https://github.com/crobinson42/lattice-cms/pull/55) [`b194c0d`](https://github.com/crobinson42/lattice-cms/commit/b194c0d9a06de6219a8a65f3d71076cce5dc9c8c) Thanks [@crobinson42](https://github.com/crobinson42)! - Fix: store-mongo no longer reads its `package.json` when it loads. A server bundle that inlines store-mongo, as Vite's SSR build does with a package it cannot resolve from the app's root, threw `Cannot find module '../package.json'` at load. The tracer still names the package's version.
+
+  The README says to upgrade store-mongo and core in one `npm install`, as core's README shows.
+
+- Updated dependencies [[`b194c0d`](https://github.com/crobinson42/lattice-cms/commit/b194c0d9a06de6219a8a65f3d71076cce5dc9c8c)]:
+  - @latticecms/core@0.14.1
+
 ## 0.15.0
 
 ### Minor Changes
