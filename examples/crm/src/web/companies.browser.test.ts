@@ -115,8 +115,13 @@ describe('companies in a browser', () => {
     return page;
   }
 
-  const names = (page: Page) =>
-    page.locator('tbody tr td:first-child').allTextContents();
+  // A list's skeleton is a table of the same name with empty rows, marked
+  // aria-busy. A count can show before the rows load, so read only the real one.
+  const names = async (page: Page) => {
+    const loaded = page.locator('table:not([aria-busy])');
+    await loaded.waitFor();
+    return loaded.locator('tbody tr td:first-child').allTextContents();
+  };
 
   /** The focused element's text. */
   const focused = (page: Page) =>

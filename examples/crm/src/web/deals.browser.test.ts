@@ -146,11 +146,15 @@ describe('deals in a browser', () => {
     return page;
   }
 
-  const column = (page: Page, table: string, index: number) =>
-    page
+  // A list's skeleton is a table of the same name with empty rows, marked
+  // aria-busy. A count can show before the rows load, so read only the real one.
+  const column = async (page: Page, table: string, index: number) => {
+    const loaded = page
       .getByRole('table', { name: table })
-      .locator(`tbody tr td:nth-child(${index})`)
-      .allTextContents();
+      .and(page.locator(':not([aria-busy])'));
+    await loaded.waitFor();
+    return loaded.locator(`tbody tr td:nth-child(${index})`).allTextContents();
+  };
 
   const sortOptions = (page: Page) =>
     page.getByLabel('Sort by').locator('option').allTextContents();
