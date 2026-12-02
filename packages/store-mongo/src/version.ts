@@ -1,2 +1,2 @@
 // Written by scripts/versions.mjs from package.json. Do not edit.
-export const version = '0.15.1';
+export const version = '0.15.2';

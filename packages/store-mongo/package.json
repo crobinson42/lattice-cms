@@ -1,6 +1,6 @@
 {
   "name": "@latticecms/store-mongo",
-  "version": "0.15.1",
+  "version": "0.15.2",
   "description": "The MongoDB CollectionStore for Lattice CMS.",
   "keywords": [
     "lattice",
