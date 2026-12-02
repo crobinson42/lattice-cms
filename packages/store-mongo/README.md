@@ -260,6 +260,7 @@ At startup, start the store, then migrate, then create indexes, as in [Wiring](#
 `migrate(store, migrations, { logger, lock? })` runs each pending migration once, in order, and returns `{ ran }`: each `{ id, name, durationMs }` that ran. Each one that runs is recorded in `_migrations` with its id, name, `ranAt` and `durationMs`, and logs one line with `id`, `name` and `durationMs`. When nothing is pending, it logs `migrations up to date`.
 
 - **The list is checked first.** Ids run 1, 2, 3 … in list order. A gap, a duplicate, a recorded migration missing from the list, or a recorded one with another name throws a `MigrationError` (`Gap`, `Duplicate`, `Unknown`, `Renamed`) before any migration runs. File names such as `0002-rename-stage.ts` are a convention; the runner reads `id` and `name`.
+- **Pending means no record.** A migration runs when its id has no record in `_migrations`. Deleting a record runs that migration again on the next run, after the later ones that already ran, so its `up` must handle the shape they left.
 - **A failure stops the run.** The migration is not recorded, its error passes through after one error log line, and the next run starts again at that migration. `up` uses the raw database, so that error can be the driver's own and quote stored data. It can appear wherever the error is printed: that log line, and an app's own, such as `console.error` at startup. So write `up` to be safe to run twice. Filter on what is not done yet, as the CRM's backfill does with `archived: { $exists: false }`.
 
 - **Transactions are opt-in.** With `transaction: true`, `up` gets a `session`, and its writes and its record commit together or not at all. Pass `{ session }` to every write, and await each call that uses it before the next one, because the driver does not support calls at the same time in a transaction. So do not use it in a `Promise.all`. It reads from the primary and commits with write concern `majority`, whatever the client sets. It needs a replica set, or the run throws `NoTransactions` before anything runs. A long migration can exceed Mongo's transaction limits, which is why it is not the default. The driver may run a transaction's callback again on a transient error, which `up` handles, since it is safe to re-run.
@@ -276,7 +277,19 @@ export const store = mongoStore(process.env);
 export { migrations };
 ```
 
-The command starts the store, runs `migrate()` with a `ConsoleLogger`, stops the store, and exits 1 on a `MigrationError`. Its output is `migrate()`'s log. `lattice migration <name>` writes the next migration and appends it to the list; its `up()` throws until it is written, so an unwritten migration is never recorded as done.
+The command starts the store, runs `migrate()` with a `ConsoleLogger`, stops the store, and exits 1 on a `MigrationError`. Its output is `migrate()`'s log. An app's own script can call `migrate()` instead. `lattice migration <name>` writes the next migration and appends it to the list; its `up()` throws until it is written, so an unwritten migration is never recorded as done.
+
+A process can then refuse to start on a database that was not migrated. `pendingMigrations(store, migrations)` returns each listed migration with no record in `_migrations`, as `{ id, name }`, in id order. It runs `migrate()`'s checks of the list and of the records, so a bad list fails at startup too. It reads the records the same way, takes no lock and writes nothing. The store must be started.
+
+```ts
+await store.start();
+const pending = await pendingMigrations(store, migrations);
+if (pending.length > 0) {
+  throw new Error(`${pending.length} migrations pending: run migrate`);
+}
+```
+
+A migration counts as pending until its record is written, so a process that starts while `migrate()` runs refuses to start.
 
 ## Tracing
 
