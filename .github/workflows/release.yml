@@ -93,6 +93,8 @@ jobs:
           package-manager-cache: false
 
       - run: npm ci
+      # The Version Packages PR gets no CI run, so check version.ts here (0057).
+      - run: node scripts/versions.mjs --check
       - run: npm run build
 
       - id: pack

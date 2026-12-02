@@ -1,15 +1,9 @@
-import { createRequire } from 'node:module';
 import { LatticeError } from '@latticecms/core';
 import { SpanKind, SpanStatusCode, trace } from '@opentelemetry/api';
-import { z } from 'zod';
 import { MongoStoreCallError } from './errors.js';
-
-// The package's own version, read from its package.json at runtime, so the
-// tracer's version never drifts from the release. src/ and dist/ both sit
-// one level below it.
-const { version } = z
-  .object({ version: z.string() })
-  .parse(createRequire(import.meta.url)('../package.json'));
+// A constant, not a read of package.json at load, which throws once a bundler
+// inlines the package (0057).
+import { version } from './version.js';
 
 /**
  * The package's tracer. With no OpenTelemetry SDK registered it is the

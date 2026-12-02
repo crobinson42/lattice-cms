@@ -17,9 +17,23 @@ Everything after `@latticecms/core` is a peer dependency: `hexok` 2, the `@ts-pf
 - a schema the app writes is the Zod Lattice parses with;
 - the OpenTelemetry SDK the app registers is the one Lattice's spans reach.
 
-`@latticecms/core` runs on Node only: it imports `node:module`, `node:util` and `node:async_hooks` at load. A browser bundle imports it type-only, with `import type`. To share a schema or a rule with a client, put it in a module that does not import Lattice, and import that module from both sides. A value import that reaches core may build, but the built bundle can fail at load.
+`@latticecms/core` runs on Node only: it imports `node:util` and `node:async_hooks` at load. A server bundle may inline it. Then it must also inline every package that imports core, such as store-mongo: one left external would import the copy of core in `node_modules`, a second copy. Vite's SSR build inlines a package it cannot resolve from the app's root, such as one npm nested in a workspace; see [Upgrading](#upgrading). A browser bundle imports it type-only, with `import type`. To share a schema or a rule with a client, put it in a module that does not import Lattice, and import that module from both sides. A value import that reaches core may build, but the built bundle can fail at load.
 
 `@ts-pf/docs` and `@ts-pf/mcp` carry the per-procedure descriptions; Lattice imports only `docs()` and the dependency-free `@ts-pf/mcp/meta`. Serve the result with `@ts-pf/server-http`, and call it with `@ts-pf/client`. A store adapter, such as [`@latticecms/store-mongo`](../store-mongo), is its own package.
+
+### Upgrading
+
+A minor of core comes with a minor of store-mongo and the cli, whose peer ranges take only the new core. Upgrade them in one `npm install`, with `@latticecms/cli@latest` too if the app uses the cli, then check that the app has one copy of core:
+
+```sh
+npm install @latticecms/core@latest @latticecms/store-mongo@latest
+npm ls @latticecms/core --parseable --all
+```
+
+The second command prints one path for each copy on disk, and should print one.
+
+- **In an npm workspace,** upgrade with `-w` in each workspace that uses core, the one with store-mongo first. Then run a plain `npm install`, which removes a copy the lockfile no longer names, and check again. Raising the ranges by hand and running `npm install` instead can leave a copy of core in each workspace. If the check still prints more than one path, `npm dedupe` merges them. Read the lockfile's diff afterwards, because dedupe can move other packages too.
+- **Upgrading core alone** breaks the pair. In a one-package app, npm warns and leaves store-mongo on a core outside its peer range. In a workspace, it installs a second core next to the old one, without a warning.
 
 ## Quick start
 

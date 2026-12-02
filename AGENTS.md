@@ -62,7 +62,7 @@ npm workspaces with Turbo. Node 24 (`.nvmrc`), engines `>=22.11`. ESM only.
 - `packages/cli`: `@latticecms/cli`: the `lattice` command.
 - `packages/docs`: `@latticecms/docs`, private: the Starlight site at crobinson42.github.io/lattice-cms. Its pages come from the READMEs; the generated ones are gitignored.
 - `examples/crm`: the example app, a working CRM. Private. Its web app is `src/web`, served at `/`, with the admin at `/admin`. Its README holds the app's layout and resource UI profile.
-- `docs/`: architecture, decisions, plans. `scripts/decisions.mjs`: the decisions index.
+- `docs/`: architecture, decisions, plans. `scripts/decisions.mjs`: the decisions index. `scripts/versions.mjs`: core's and store-mongo's `src/version.ts`, which `version-packages` rewrites ([0057](docs/decisions/0057-packages-read-no-files-at-load.md)).
 
 ## Commands
 
@@ -70,7 +70,7 @@ Run from the repository root.
 
 ```bash
 npm install
-npm run lint         # decisions index check + biome
+npm run lint         # decisions index check + version files check + biome
 npm run type-check
 npm run test         # vitest
 npm run build        # tsc -b

@@ -14,10 +14,10 @@
     "build": "turbo run build",
     "test": "turbo run test",
     "type-check": "turbo run type-check",
-    "lint": "node scripts/decisions.mjs --check && biome check . && turbo run lint",
+    "lint": "node scripts/decisions.mjs --check && node scripts/versions.mjs --check && biome check . && turbo run lint",
     "clean": "turbo run clean && rm -rf node_modules",
     "changeset": "changeset",
-    "version-packages": "changeset version",
+    "version-packages": "changeset version && node scripts/versions.mjs",
     "release": "changeset publish",
     "decisions": "node scripts/decisions.mjs",
     "walkthrough": "turbo run walkthrough"

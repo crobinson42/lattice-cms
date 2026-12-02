@@ -57,6 +57,7 @@ Read the decision rules in [AGENTS.md](../../AGENTS.md#decisions) before you rel
 | [0054](0054-a-store-takes-a-transactions-calls-together.md) | A store takes a transaction's calls together | default | The MongoDB driver supports calls at the same time in a transaction, or waiting in turn makes an app's transactions too slow. |
 | [0055](0055-the-app-chooses-its-write-concern.md) | The app chooses its write concern | default | An app loses a write it relied on because it did not set a write concern, or MongoDB's default becomes majority on every replica set. |
 | [0056](0056-insert-leaves-out-keys-set-to-undefined.md) | Insert leaves out keys set to undefined | default | A collection needs a required field that can hold `undefined`, or the stores get one rule for `undefined` inside a value. |
+| [0057](0057-packages-read-no-files-at-load.md) | Packages read no files at load; a generated constant holds the version | default | The version in a tracer stops being worth a generated file, or TypeScript can import a package's package.json without moving rootDir. |
 
 ## Proposed
 

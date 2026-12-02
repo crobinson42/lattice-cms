@@ -10,7 +10,7 @@ Status: before 1.0.
 npm install @latticecms/store-mongo @latticecms/core hexok @ts-pf/contract @ts-pf/protocol @ts-pf/server @ts-pf/docs @ts-pf/mcp zod @hexok/logger @opentelemetry/api
 ```
 
-`@latticecms/core`, `hexok`, `zod`, `@hexok/logger` and `@opentelemetry/api` are peer dependencies, shared with the app for the reasons [core's README](../core#install) gives. Install core's own peers too, as above. The `mongodb` driver is this package's own dependency: the store owns its client.
+`@latticecms/core`, `hexok`, `zod`, `@hexok/logger` and `@opentelemetry/api` are peer dependencies, shared with the app for the reasons [core's README](../core#install) gives. Install core's own peers too, as above. The `mongodb` driver is this package's own dependency: the store owns its client. Upgrade store-mongo and core in one `npm install`, then check for one copy of core, as [core's README](../core#upgrading) shows.
 
 The tests run against MongoDB 8.0. Transactions need a replica set or a sharded cluster; see [Transactions](#transactions).
 
