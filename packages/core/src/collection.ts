@@ -1,4 +1,4 @@
-import { Event, type EventCatalog } from 'hexok';
+import { Event, type EventCatalog, type SchemaSource } from 'hexok';
 import { z } from 'zod';
 import { type Label, labelOf } from './describe.js';
 import { countBySchemas } from './group.js';
@@ -309,23 +309,77 @@ function events<
   slug: Slug,
   output: Operations<Shape, Tenant>['get']['output'],
   tenant: Tenant | undefined,
-) {
-  const base = { actorId: z.string(), ...tenantShapes(tenant).event };
+): Events<Slug, Shape, Tenant> {
   return {
-    created: Event(`${slug}.created`, z.object({ doc: output, ...base })),
-    updated: Event(
-      `${slug}.updated`,
-      z.object({ doc: output, previous: output, ...base }),
-    ),
-    deleted: Event(`${slug}.deleted`, z.object({ doc: output, ...base })),
+    created: Event(`${slug}.created`, written(output, tenant)),
+    updated: Event(`${slug}.updated`, changed(output, tenant)),
+    deleted: Event(`${slug}.deleted`, written(output, tenant)),
   };
 }
+
+/** The payload of a created or deleted event: the document and who wrote it. */
+function written<Shape extends z.core.$ZodShape, Tenant extends string>(
+  output: Operations<Shape, Tenant>['get']['output'],
+  tenant: Tenant | undefined,
+) {
+  return z.object({
+    doc: output,
+    actorId: z.string(),
+    ...tenantShapes(tenant).event,
+  });
+}
+
+/** The payload of an updated event: `written`'s, plus the `previous` document. */
+function changed<Shape extends z.core.$ZodShape, Tenant extends string>(
+  output: Operations<Shape, Tenant>['get']['output'],
+  tenant: Tenant | undefined,
+) {
+  return z.object({
+    doc: output,
+    previous: output,
+    actorId: z.string(),
+    ...tenantShapes(tenant).event,
+  });
+}
+
+/**
+ * The class hexok's `Event(token, schema)` returns, by name. hexok does not
+ * name it, so a declaration file would spell out each event class in full,
+ * twice per catalog, without this alias. If hexok names it, `ReturnType`
+ * resolves to that name.
+ */
+export type EventClassOf<
+  Token extends string,
+  S extends SchemaSource,
+> = ReturnType<typeof Event<Token, S>>;
+
+/**
+ * The event class of one generated write of a collection: `created`,
+ * `updated` (which adds `previous`) or `deleted`. A named type, so an app's
+ * catalog declares each event by reference.
+ */
+export type CollectionEvent<
+  Write extends 'created' | 'updated' | 'deleted',
+  Slug extends string,
+  Shape extends z.core.$ZodShape,
+  Tenant extends string = never,
+> = EventClassOf<
+  `${Slug}.${Write}`,
+  // Bracketed so a union of writes does not give one class per write.
+  [Write] extends ['updated']
+    ? ReturnType<typeof changed<Shape, Tenant>>
+    : ReturnType<typeof written<Shape, Tenant>>
+>;
 
 export type Events<
   Slug extends string,
   Shape extends z.core.$ZodShape,
   Tenant extends string = never,
-> = ReturnType<typeof events<Slug, Shape, Tenant>>;
+> = {
+  readonly created: CollectionEvent<'created', Slug, Shape, Tenant>;
+  readonly updated: CollectionEvent<'updated', Slug, Shape, Tenant>;
+  readonly deleted: CollectionEvent<'deleted', Slug, Shape, Tenant>;
+};
 
 /**
  * An index on a collection, by the names of its stored document's fields:

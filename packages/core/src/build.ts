@@ -9,9 +9,9 @@ import {
   type ContractProcedure,
   type ContractRouterBrand,
   type ErrorMap,
+  type ExpandResult,
   type Expansion,
   type InferContractProcedure,
-  type InferExpandedOutput,
   type InferSchemaInput,
   type InferSchemaOutput,
   isContractProcedure,
@@ -757,8 +757,17 @@ export type Contract<E extends Entries, D extends ErrorMap> = {
 } & ContractRouterBrand;
 
 /** The contract as `.contract` gives it: with an `'~error'` key while a ref is unresolved. */
-type CheckedContract<E extends Entries, D extends ErrorMap> = Contract<E, D> &
-  SlugsCheck<E>;
+// With every ref resolved it is `Contract<E, D>` itself, not an
+// intersection, so a declaration file names the contract instead of
+// spelling out every collection. It reads `SlugsCheck<E>`, which `build()`
+// computes too: a second conditional over `Unresolved<E>` cost core about
+// 20k instantiations.
+type CheckedContract<E extends Entries, D extends ErrorMap> =
+  SlugsCheck<E> extends infer Check
+    ? unknown extends Check
+      ? Contract<E, D>
+      : Contract<E, D> & Check
+    : never;
 
 type Instance<C> = C extends Ctor<infer I> ? I : never;
 
@@ -775,7 +784,10 @@ type Instances<E extends Entries, Kind extends 'methods' | 'overrides', Ctx> = {
 };
 
 /** Each collection's repo, by slug. */
-type Repos<E extends Entries> = { [S in keyof E]: Repo<E[S]['collection']> };
+/** The repos of every collection, by slug: `build().repos`. */
+export type Repos<E extends Entries> = {
+  [S in keyof E]: Repo<E[S]['collection']>;
+};
 
 /**
  * A generated operation's body, as an override calls it: the operation
@@ -941,22 +953,23 @@ type GeneratedRelationUseCase<
 
 /**
  * A generated read as a direct caller sees it: its output follows
- * `populate`, as a client's does.
+ * `populate`, as a client's does. It names only what ts-pf exports, so a
+ * declaration file can spell it out.
  */
-// An interface, so a declaration file names it rather than spelling out
-// ts-pf's ExpandResult, which @ts-pf/contract does not export.
-export interface ReadUseCase<Proc, Ctx> {
-  execute<const P extends readonly ExpansionKeys<Proc>[] = readonly []>(
-    ctx: Ctx,
-    input: InferContractProcedure<Proc>['input'] & { readonly populate?: P },
-  ): Promise<InferExpandedOutput<Proc, P>>;
-}
-
-// ts-pf's InferExpansionKeys, which it does not export. The same type, so it
-// satisfies InferExpandedOutput's constraint.
-type ExpansionKeys<T> =
-  InferContractProcedure<T>['expand'] extends infer X extends Expansion
-    ? keyof X['fields'] & string
+type ReadUseCase<Proc, Ctx> =
+  InferContractProcedure<Proc> extends {
+    readonly input: infer I;
+    readonly output: infer O;
+    readonly expand: infer X extends Expansion;
+  }
+    ? {
+        execute<
+          const P extends readonly (keyof X['fields'] & string)[] = readonly [],
+        >(
+          ctx: Ctx,
+          input: I & { readonly populate?: P },
+        ): Promise<ExpandResult<O, X, P>>;
+      }
     : never;
 
 /** The use case of generated operation `A`: a populating read, or plain. */
@@ -999,8 +1012,11 @@ type RelationUseCase<
   ? ReadUseCase<RelationList<E, S, R, ErrorMap>, Ctx>
   : GeneratedRelationUseCase<S['collection']['relations'][R][Op], Ctx>;
 
-/** The instance that serves each procedure: generated, override or method. */
-type UseCases<E extends Entries, Ctx> = {
+/**
+ * The instance that serves each procedure, generated, override or method:
+ * `build().useCases`.
+ */
+export type UseCases<E extends Entries, Ctx> = {
   [S in keyof Sliced<E>]: {
     [A in E[S]['operations'][number]]: A extends keyof E[S]['overrides']
       ? Instance<E[S]['overrides'][A]>
@@ -1021,7 +1037,7 @@ type ClientError = {
 };
 
 /** What `build()` returns. */
-type Built<
+export type Built<
   E extends Entries,
   D extends ErrorMap,
   P extends EventsPort,

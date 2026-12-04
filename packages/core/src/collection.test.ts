@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { Event } from 'hexok';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import { z } from 'zod';
-import { collection } from './index.js';
+import {
+  type CollectionEvent,
+  collection,
+  type EventClassOf,
+} from './index.js';
 
 describe('collection()', () => {
   it('rejects field names that collide, at compile time and at runtime', () => {
@@ -234,5 +239,43 @@ describe('collection() indexes', () => {
         indexes: [{ fields: { stage: 1 }, unique: true, present: [] }],
       }),
     ).toThrow('an index on "deals" has an empty present');
+  });
+});
+
+describe('event types', () => {
+  // Named types, so an app's declarations refer to each event class instead
+  // of spelling it out.
+  it('name the class hexok builds, and each generated event', () => {
+    const shape = { title: z.string() };
+    const Notes = collection('notes', {
+      schema: z.object(shape),
+      tenant: 'organizationId',
+    });
+    const payload = z.object({ id: z.string() });
+
+    expectTypeOf(Event('note.pinned', payload)).toEqualTypeOf<
+      EventClassOf<'note.pinned', typeof payload>
+    >();
+    expectTypeOf(Notes.events.created).toEqualTypeOf<
+      CollectionEvent<'created', 'notes', typeof shape, 'organizationId'>
+    >();
+    expectTypeOf(Notes.events.updated).toEqualTypeOf<
+      CollectionEvent<'updated', 'notes', typeof shape, 'organizationId'>
+    >();
+    expect(Notes.events.updated.token).toBe('notes.updated');
+    const doc = {
+      id: 'n1',
+      title: 'A note',
+      organizationId: 'o1',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    };
+    const event = new Notes.events.updated({
+      doc,
+      previous: doc,
+      actorId: 'u1',
+      tenantId: 'o1',
+    });
+    expectTypeOf(event.payload.previous.title).toEqualTypeOf<string>();
   });
 });
