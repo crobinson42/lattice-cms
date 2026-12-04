@@ -1,5 +1,17 @@
 # @latticecms/cli
 
+## 0.14.0
+
+### Minor Changes
+
+- [#66](https://github.com/crobinson42/lattice-cms/pull/66) [`93ca33f`](https://github.com/crobinson42/lattice-cms/commit/93ca33feaaed64648634218579088ba6151cce49) Thanks [@crobinson42](https://github.com/crobinson42)! - Takes `@latticecms/core` 0.16, which names an app's types in its declarations and requires `@ts-pf/*` 1.2. Neither package changes otherwise.
+
+### Patch Changes
+
+- Updated dependencies [[`93ca33f`](https://github.com/crobinson42/lattice-cms/commit/93ca33feaaed64648634218579088ba6151cce49), [`93ca33f`](https://github.com/crobinson42/lattice-cms/commit/93ca33feaaed64648634218579088ba6151cce49), [`93ca33f`](https://github.com/crobinson42/lattice-cms/commit/93ca33feaaed64648634218579088ba6151cce49)]:
+  - @latticecms/core@0.16.0
+  - @latticecms/store-mongo@0.17.0
+
 ## 0.13.0
 
 ### Minor Changes
