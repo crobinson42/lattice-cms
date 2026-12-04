@@ -52,10 +52,11 @@ function copied(value: unknown, within: Set<object>): unknown {
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null) return false;
   const proto = Object.getPrototypeOf(value);
+  // A method, not a key: a record keyed by user input may hold "toJSON".
   return (
     (proto === Object.prototype || proto === null) &&
-    !('toJSON' in value) &&
-    !('toBSON' in value)
+    typeof Reflect.get(value, 'toJSON') !== 'function' &&
+    typeof Reflect.get(value, 'toBSON') !== 'function'
   );
 }
 

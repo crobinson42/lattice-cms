@@ -43,6 +43,10 @@ describe('stored', () => {
     expect(copy.cycle.self).toBe(cycle);
     expect(stored([1, undefined])).toStrictEqual([1, null]);
     expect(stored(new Array(2))).toStrictEqual([null, null]);
+    // A key named toJSON is data, not a method.
+    expect(
+      stored({ labels: { toJSON: 'a', toBSON: { gone: undefined } } }),
+    ).toStrictEqual({ labels: { toJSON: 'a', toBSON: {} } });
   });
 });
 
