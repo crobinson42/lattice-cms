@@ -6,7 +6,7 @@
 
 - **Newly exported types.**
   - `Built`, `UseCases` and `Repos`: what `build()` returns, its `useCases`, and its `repos`.
-  - `CollectionEvent<Write, Slug, Shape, Tenant>`: a collection's `created`, `updated` or `deleted` event class. `Collection.events` is typed with it.
+  - `CollectionEvent<Write, Slug, Shape, Tenant>`: a collection's `created`, `updated` or `deleted` event class. `Collection.events` is typed with it, and its `created`, `updated` and `deleted` keys are now `readonly`.
   - `EventClassOf<Token, Schema>`: the class hexok's `Event()` returns. hexok does not name it.
 
   A declaration file now names these types instead of spelling out every collection. `app.contract` is `Contract<E, D>` itself once every ref resolves.
