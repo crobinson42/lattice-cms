@@ -8,7 +8,7 @@ Lattice CMS is a TypeScript framework for internal tools, CRMs, admin panels and
 | --- | --- | --- |
 | The current design | [`docs/architecture.md`](docs/architecture.md) | Edited in place, in the same PR as the code. It states what is true now: no history |
 | Why a choice was made | [`docs/decisions/README.md`](docs/decisions/README.md), then only the records that bear on your task | A new record supersedes an old one. Accepted records are never rewritten |
-| What to do now | The current phase plan in `docs/plans/`, when one is active. None is: Phase 4 is done, and no later phase is planned. What is open is under "Known limits" and "Not scheduled" in `docs/architecture.md` | Ticked as you go. Deleted when the phase exits |
+| What to do now | The current phase plan: [`docs/plans/phase-5-1-0.md`](docs/plans/phase-5-1-0.md), the work to reach 1.0. What is open outside it is under "Known limits" and "Not scheduled" in `docs/architecture.md` | Ticked as you go. Deleted when the phase exits |
 | What a package does | Its `README.md` | Edited in place |
 | History | `git log` | Never loaded by default |
 

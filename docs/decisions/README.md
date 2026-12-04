@@ -63,6 +63,8 @@ Read the decision rules in [AGENTS.md](../../AGENTS.md#decisions) before you rel
 
 These are not decided yet. Treat them as context, not rules.
 
-None.
+| ID | Decision | Strength | Revisit when |
+| --- | --- | --- | --- |
+| [0058](0058-after-1-0-lattice-follows-semver.md) | After 1.0, Lattice follows semver | lock | An app needs a fix on an older major, or a major release comes more than about twice a year. |
 
 7 superseded records are history and not listed. Do not follow them.

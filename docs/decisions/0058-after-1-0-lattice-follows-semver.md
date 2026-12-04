@@ -1,0 +1,33 @@
+---
+status: proposed
+strength: lock
+date: 2026-12-04
+revisit: An app needs a fix on an older major, or a major release comes more than about twice a year.
+supersedes: 0039
+---
+
+# 0058. After 1.0, Lattice follows semver
+
+## Decision
+
+- **This takes effect when core and store-mongo publish 1.0.0.** Until then, [0039](0039-before-1-0-a-breaking-change-is-a-minor-release-with-a-migration.md) applies.
+- **What is public is what each README's "Stability" section lists.** A change to anything else is not breaking. Architecture's "Known limits" are not promises, so fixing one is a patch or a minor unless it changes something in "Stability".
+- **A breaking change is a major release.** A minor adds. A patch fixes.
+- **These are breaking:** a new generated operation, field or collection name that Lattice has not reserved; a change to data on disk that a 1.x release could not read; dropping a supported major of hexok, ts-pf, mongodb, Zod, `@hexok/logger` or `@opentelemetry/api`, or a TypeScript or Node version.
+- **These are minors:** a new error code (a switch over codes needs a default), a new reserved name put to use, and support for a new major of a dependency.
+- **Batch breaking changes.** Each waits as an issue with its migration note, and is written when its major is planned as a phase. One major ships at a time.
+- **The fix is still the refactor.** No shim ships to avoid a major.
+- **Deprecate within a major when the new API can sit beside the old one.** The old API calls the new one and keeps no logic of its own. "Stability" lists each deprecation and the major that removes it.
+- **Lattice fixes forward.** No backports to an older major unless an app asks for a security fix.
+
+## Why
+
+Two apps will depend on 1.0 in production. Under 0039, an app chose when to take a breaking minor because a caret range on 0.x stops at the minor. After 1.0, a caret range takes every minor, so a break in a minor reaches apps without their choosing.
+
+## Rejected
+
+- **Keep 0039 after 1.0.** A caret range would take breaking minors.
+- **No deprecations, as 0039 had.** After 1.0, a removal costs a major. A deprecation that calls the new API keeps one code path, and costs less than an early major.
+- **Write breaking changes on a long-lived branch.** It drifts from main. An issue with a migration note does not.
+- **A new error code is a major.** Every fix that needs a new refusal would wait for a major.
+- **Long-term support for each major.** One maintainer and two apps that upgrade with Lattice.
