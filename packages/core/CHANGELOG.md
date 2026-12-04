@@ -1,5 +1,11 @@
 # @latticecms/core
 
+## 0.14.2
+
+### Patch Changes
+
+- [#61](https://github.com/crobinson42/lattice-cms/pull/61) [`a4dfa52`](https://github.com/crobinson42/lattice-cms/commit/a4dfa52f0dc04cd69ac89df3bd63c0370454aa46) Thanks [@crobinson42](https://github.com/crobinson42)! - A failed procedure or use case span no longer records an exception event. The event carried the error's message and stack, which can quote a value, such as a driver error's duplicate key or an app error that interpolates input, and any OpenTelemetry exporter shipped it. The span keeps status ERROR, `error.type` and `lattice.outcome: 'failed'`, as store-mongo's spans already do. The log line still carries the error.
+
 ## 0.14.1
 
 ### Patch Changes
