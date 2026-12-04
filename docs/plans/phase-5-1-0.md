@@ -1,0 +1,82 @@
+# Phase 5: 1.0
+
+Status: active since 2026-12-04, on the maintainer's go-ahead.
+
+## Goal
+
+Publish `@latticecms/core` and `@latticecms/store-mongo` 1.0.0, with a public surface that can hold still under semver. After 1.0, a breaking change is a major release ([0058](../decisions/0058-after-1-0-lattice-follows-semver.md), proposed).
+
+## Where we start (2026-12-04)
+
+- core 0.14.1 and store-mongo 0.15.2 on npm. cli 0.12.0, admin 0.2.1.
+- Core shipped four breaking minors (0.10, 0.12, 0.13, 0.14) between 2026-11-27 and 2026-12-02. 0039 says 1.0 waits until the API has held still under real products. It has not held still yet.
+- StaffDuty is on core 0.14.1 and store-mongo 0.15.1. DutyHire is on 0.14.1 and 0.15.2. Neither is in production.
+- Several known limits in `docs/architecture.md` can only be fixed by changing a public type or a documented rule. After 1.0, each would cost a major.
+- Estimate (lattice-architect): two to three weeks of work for 5.2–5.16, plus waits on hexok and ts-pf for 5.7 and 5.8, then the four-week hold. 1.0 is about six to eight weeks out.
+
+## Scope
+
+- core and store-mongo go to 1.0. cli and admin stay on 0.x: no product uses the admin, and the cli is young. Their ranges move to core `^1.0.0`. store-mongo's minors then fall inside cli's range, so 0039's cascading cli minors stop.
+- hexok `^2` and ts-pf `^1` stay core's peers.
+
+## Steps
+
+Each step either fixes a limit now, or records why a later fix is additive. A step that fixes ships as a breaking minor under 0039, as today. Sizes are lattice-architect's, including review and release.
+
+- [ ] **5.1 Ask the apps.** DutyHire answered on 2026-12-04; each workaround is in its `docs/upstream-feedback.md`. StaffDuty answered the same day, by reading its code, `docs/upstream-feedback.md` and `.claude/rules/`. Their breaking-shaped items are 5.7, 5.11–5.15, and the behaviors StaffDuty relies on are in 5.10. The rest are under "Not blockers".
+- [ ] **5.2 `undefined` in stored values (M–L).** One rule for both stores, for keys inside objects and array elements, with a record that extends [0056](../decisions/0056-insert-leaves-out-keys-set-to-undefined.md). Filters are part of it: the driver's `ignoreUndefined` drops an undefined condition, so the filter matches every document. The same rule covers required schemas that accept `undefined` and refuse a missing key (`z.unknown()`, `z.any()`, `z.custom()`, a union with `z.undefined()`). MongoStore and MemoryStore act the same, and conformance tests it.
+- [ ] **5.3 Store lifecycle errors (M).** `NotStarted`, `Starting` and `Stopped` are app mistakes, not refusals. Decide the rule that core applies to any catalog, then apply it to store-mongo. Ask hexok-architect whether `@hexok/ioredis-lifecycle`'s `LifecycleError` should follow it.
+- [ ] **5.4 `Repo.update` and the merged document (S).** Recommended: it checks only its patch. Checking the merged document needs a read before the write. That is load-then-check ([0005](../decisions/0005-access-and-tenancy-are-query-filters.md)), it races, and it puts a read that can fail in front of a write that StaffDuty and the upload recipe's `confirm` rely on. Record it, and list "always stamps `updatedAt` and sends its write, empty patches included" in "Stability".
+- [ ] **5.5 `restrict` rules (S–M).** Decide whether an archived child blocks its parent's delete, and what `restrict` does between two tenant fields that hold different kinds of id. Record both.
+- [ ] **5.6 `CallContext` actor type (S).** Type the actor by the schema's input, and check the type budgets.
+- [ ] **5.7 Named types for what an app holds (M–L, the long pole).** `ReadUseCase` exists because ts-pf does not export `ExpandedOutput`. `Collection.events` is typed through hexok's anonymous `Event()` class. DutyHire hits TS7056 twice. It hand-writes a `DomainEventMap` instead of an `EventCatalog` over 17 collections' events, and annotates `build(...).contract` as `typeof`. StaffDuty imports contract types from its built contract. Give an app named, exported types for a collection's events and the built contract. Ask ts-pf-architect and hexok-architect whether their fixes can land before 1.0. If not, show that switching later is source-compatible, or keep the export and record it.
+- [ ] **5.8 `Access` and `@hexok/authz` (S).** Ask hexok-architect for authz's shape. If it can't be settled by the time 5.2–5.16 are done, freeze `Access` as it is and adapt authz to it later with an adapter function, which is additive. 1.0 does not wait on hexok.
+- [ ] **5.9 OpenAPI names (S).** Say in core's "Stability" section that generated component names are not part of the API. Stable ids can come in a minor.
+- [ ] **5.10 Public surface review (M).** Write a "Stability" section in each README that lists what is public and what is not:
+  - exports of `.` and store-mongo's exports. Remove exports that no app or package uses; that is a breaking minor;
+  - `./store`, `./store/conformance`, and `Where` and `Sort` as a store reads them: outside semver until a second store ships. A Postgres store will likely change the port;
+  - error codes and their meanings, and that a new code is a minor, so a switch over codes needs a default;
+  - the `catalog()` JSON shape. A later admin feature adds to it and never changes it;
+  - generated procedure names, event names and payloads, and the names Lattice reserves (5.16);
+  - data on disk: the `_outbox` row and its `{ id, payload }` envelope, the `_migrations` record, the `_sequences` id layout and the lease documents. A 1.x release reads what 1.0 wrote;
+  - types from dependencies: `MigrationContext.db` is the driver's `Db`, `MigrateOptions.logger` is `@hexok/logger`'s, schemas are Zod's. The supported ranges of mongodb, Zod, `@hexok/logger`, `@opentelemetry/api`, TypeScript and Node;
+  - span names and attributes, and log fields: not public;
+  - MemoryStore: a test store. Its transaction isolation is not promised;
+  - the behaviors StaffDuty relies on: a server field a client sends is dropped without an error; `Repo.update` always stamps `updatedAt` and sends its write, empty patches included (a direct store update with an empty patch writes nothing); a bad Where throws, in access and in repo `find` and `count`; `CONFLICT`'s `data` is `{ collection, id, fields }`; MemoryStore matches MongoDB on unique array indexes; `ensure()`'s index-mismatch error has no `cause`; MongoStore queues its own calls in `work`; `repos.X.next(field, scope)`;
+  - the client's `where` refuses an empty `and` or `or` (`.min(1)`, `where.ts:372`) with `VALIDATION` at `['where', 'and']`, while code-built filters allow both. The README doesn't say so. StaffDuty sent `{ and: [] }` for an unfiltered list and got a 422;
+  - each deprecation and the major that removes it.
+- [ ] **5.11 Masked fields in client types (M).** A field with `read: () => false` still types as a `where` and `sort` key in the generated client, and the server refuses it as `VALIDATION`. Decide whether the types leave it out. `Where` is built per field, so watch the type budgets.
+- [ ] **5.12 Read and write concerns (S).** [0055](../decisions/0055-the-app-chooses-its-write-concern.md) leaves concerns to the client options, and `CollectionStore.get` takes no read options. Recommended: keep the driver's default, and say in store-mongo's "Stability" section that concerns are set on the client only. First-class options can come in a minor. A later change of default would break apps.
+- [ ] **5.13 Transactions and repo writes.** Document, and fix if wrong, what `work` promises:
+  - a guarded `update` or `remove` that misses returns null. StaffDuty throws its own `LatticeError.CONFLICT` to make the transaction run again. Decide whether that is a supported way to rerun, or give a miss its own path;
+  - a retry after `CONFLICT`. StaffDuty wraps every racing `transaction` in its own `retryingConflicts` (5 attempts). A built-in option would be new, but settle its name and shape here;
+  - repo writes publish no events. StaffDuty builds the generated events by hand and publishes them after the commit. `work` exposes an `events` that its rules say never to use. Document it, or rename or remove it now.
+- [ ] **5.14 What a use case's input is.** DutyHire's `create` override gets input with defaults applied, so it can't tell a sent default from a missing field. StaffDuty's hand-written use cases get raw input, so their schemas can't use defaults or transforms. First find which of these Lattice controls and which is hexok's. Then set one rule for generated operations, overrides and methods, and record it.
+- [ ] **5.15 The `operations` list.** Leaving out `create`, `update` or `delete` also makes the default access refuse `scope` for that write. A list typed `Action[]` puts procedures that answer 404 into the contract's types. Decide both: the access rule, and whether the list must be a literal.
+- [ ] **5.16 Reserved names.** A later generated operation, reserved field or `_` collection can collide with an app's own method, field or collection. Reserve now the names that versions and drafts ([0052](../decisions/0052-versions-wait-for-a-product-that-needs-them.md)), an upsert and `{ if }` on generated writes would add, and refuse them at build time. Anything not reserved that is generated later is a major (0058).
+- [ ] **5.17 Versioning record.** Settle [0058](../decisions/0058-after-1-0-lattice-follows-semver.md), which supersedes 0039 at 1.0. Add an "After 1.0" section to `AGENTS.md`, so its "no second code path" line does not read as forbidding deprecations.
+- [ ] **5.18 Hold still.** Both apps run on the latest versions for four weeks after the last of 5.2–5.16 ships, with no breaking release and no breaking feedback. A breaking change in the window restarts it. An app serving real users is a bonus, not a gate.
+- [ ] **5.19 Release 1.0. Checkpoint.** The changeset makes core and store-mongo majors, and cli a minor. Check with a clean install from npm and `WALKTHROUGH_FROM=registry`. Both apps upgrade. Update `AGENTS.md`, `docs/architecture.md` and core's README for 1.0.
+
+## Not blockers
+
+Each of these can be added later without a major, given 5.10's error-code rule and 5.16's reserved names, or is a bug fix:
+
+- Per-row field masking: [0031](../decisions/0031-masked-fields-are-withheld-at-the-client-boundary.md) stays, and projections cover DutyHire. A row rule would be a new option.
+- More than one store, a Postgres store, a file field, versions and drafts: new APIs. The store port is outside semver until a second store ships.
+- From DutyHire, each a new option, a new export or a documented rule:
+  - `{ if }` on a generated write from an override, as an optional `WriteOptions` argument;
+  - the raw input in a `create` override, before defaults, unless 5.14 or server fields ([0049](../decisions/0049-server-fields-are-listed-and-numbered-by-the-store.md)) cover it;
+  - refs in nested fields; until then, the README says refs are top-level;
+  - one field rule for many fields;
+  - a restore epoch, so a projector's version guard survives a restore;
+  - the CLI's paths in a split monorepo, since the cli stays on 0.x.
+- From StaffDuty, each a new export or option:
+  - export `MongoStoreCallError` or a guard for it, which [0051](../decisions/0051-store-errors-carry-no-values.md) chose not to export. Its `RedactingLogger` matches the error's `name`;
+  - a builder for `VALIDATION` refusals, and typed `data` on them;
+  - serverFields per operation, for a field set on create but not on update;
+  - a middleware that sends Lattice errors from a hand-written ts-pf router. Both apps will need one.
+- MemoryStore's `DataCloneError` and `withoutValues`' `instanceof`: bug fixes.
+- The outbox limits, MemoryStore transaction order, and the crm and admin gaps.
+
+## Discoveries
