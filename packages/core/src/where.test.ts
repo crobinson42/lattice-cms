@@ -197,6 +197,10 @@ describe('parseWhere', () => {
     expect(parseWhere(Things.output, where)).toEqual(where);
   });
 
+  it('leaves out a field set to undefined, as a missing one is', () => {
+    expect(parseWhere(Things.output, { count: undefined })).toEqual({});
+  });
+
   it('rejects each invalid filter with VALIDATION and its path', () => {
     expect(issues({ nope: { eq: 1 } })).toEqual([['nope']]);
     expect(issues({ count: { contains: '1' } })).toEqual([
@@ -206,6 +210,14 @@ describe('parseWhere', () => {
     expect(issues({ count: { eq: 'x' } })).toEqual([['count', 'eq']]);
     expect(issues({ tags: { eq: ['x'] } })).toEqual([['tags', 'eq']]);
     expect(issues({ kind: { in: ['a', 'c'] } })).toEqual([['kind', 'in', 1]]);
+    // An operator set to undefined, or none, would match more rows than
+    // the caller named. Over JSON, `{ eq: undefined }` arrives as `{}`.
+    expect(issues({ count: { eq: undefined } })).toEqual([['count', 'eq']]);
+    expect(issues({ count: { gt: 1, lt: undefined } })).toEqual([
+      ['count', 'lt'],
+    ]);
+    expect(issues({ count: {} })).toEqual([['count']]);
+    expect(issues({ or: [{ count: {} }] })).toEqual([['or', 0, 'count']]);
     expect(issues({ and: [] })).toEqual([['and']]);
     expect(issues({ or: [] })).toEqual([['or']]);
     expect(issues({ and: [{ or: [{ count: { eq: 'x' } }] }] })).toEqual([

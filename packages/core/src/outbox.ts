@@ -14,8 +14,8 @@ export type OutboxRow = {
   /** The event's token, such as `deals.created`. */
   readonly token: string;
   /**
-   * The payload as JSON. A string, because a store may keep a nested
-   * `undefined` as null, which the event's schema could then refuse.
+   * The payload as JSON. A string, so a handler gets exactly what a queue
+   * would carry, such as a value's `toJSON()`, whatever the store keeps.
    */
   readonly payload: string;
   /** When its transaction stored it. One transaction's rows share it. */

@@ -362,6 +362,115 @@ export const storeCases: readonly StoreCase[] = [
     },
   },
   {
+    name: 'insert leaves out a nested key set to undefined, and stores an undefined array element as null',
+    async run(store) {
+      const given = () =>
+        post('p1', {
+          meta: { a: 1, gone: undefined, deep: { gone: undefined } },
+          list: [1, undefined, { gone: undefined }],
+          // Holes, as in `[, ,]`, are undefined elements too.
+          holes: new Array(2),
+        });
+      const doc = given();
+      await store.insert('m_nested_undefined', doc);
+      same(
+        await store.get('m_nested_undefined', 'p1'),
+        post('p1', {
+          meta: { a: 1, deep: {} },
+          list: [1, null, {}],
+          holes: [null, null],
+        }),
+        'the stored doc',
+      );
+      same(doc, given(), 'the argument');
+    },
+  },
+  {
+    name: 'update stores a value as insert does',
+    async run(store) {
+      await seed(store, 'm_update_nested', [post('p1')]);
+      const expected = post('p1', { meta: { list: [null, 2] } });
+      same(
+        await store.update('m_update_nested', 'p1', {
+          meta: { gone: undefined, list: [undefined, 2] },
+        }),
+        expected,
+        'the updated doc',
+      );
+      same(
+        await store.get('m_update_nested', 'p1'),
+        expected,
+        'the stored doc',
+      );
+    },
+  },
+  {
+    name: 'a Where field with no operator, or an operator set to undefined, is refused by every call',
+    async run(store) {
+      await seed(store, 'm_where_undefined', [post('p1')]);
+      const c = 'm_where_undefined';
+      const bad: AnyWhere[] = [
+        { status: {} },
+        { status: { eq: undefined } },
+        { status: { eq: 'draft', ne: undefined } },
+        { and: [{ status: { eq: undefined } }] },
+        { or: [{ title: { eq: 'x' } }, { status: {} }] },
+      ];
+      for (const where of bad) {
+        const calls: [string, () => Promise<unknown>][] = [
+          [
+            'find',
+            () =>
+              store.find({
+                collection: c,
+                where,
+                sort: ['id'],
+                optional: [],
+                limit: 10,
+              }),
+          ],
+          ['count', () => store.count(c, where)],
+          [
+            'countBy',
+            () =>
+              store.countBy({
+                collection: c,
+                field: 'status',
+                where,
+                limit: 10,
+              }),
+          ],
+          ['get', () => store.get(c, 'p1', where)],
+          ['getMany', () => store.getMany(c, ['p1'], where)],
+          ['getMany of no ids', () => store.getMany(c, [], where)],
+          ['update', () => store.update(c, 'p1', { title: 'New' }, where)],
+          ['remove', () => store.remove(c, 'p1', where)],
+        ];
+        for (const [call, run] of calls) {
+          const what = `${call} with ${show(where)}`;
+          const error = await rejection(run(), what);
+          if (
+            !(error instanceof Error) ||
+            !error.message.includes(
+              'needs each operator to have a value, and at least one operator',
+            )
+          ) {
+            assert.fail(
+              `${what}: expected the Where error, got ${show(error)}`,
+            );
+          }
+        }
+      }
+      same(await store.get(c, 'p1'), post('p1'), 'the row');
+      // A field set to undefined is left out, as a missing one is.
+      same(
+        await store.count(c, { status: undefined }),
+        1,
+        'a field set to undefined',
+      );
+    },
+  },
+  {
     name: 'insert of an existing id is CONFLICT',
     async run(store) {
       await seed(store, 'm_conflict', [post('p1')]);

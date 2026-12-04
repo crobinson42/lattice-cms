@@ -89,6 +89,7 @@ A collection missing from the catalog fails to compile at `build()`: the publish
 ## Do not
 
 - Do not store a `z.date()` or use a transform. Store ISO strings (`z.iso.datetime()`), and normalize in `beforeChange`.
+- Do not make a key required when it may have no value, such as a bare `z.unknown()`. A store leaves out a key set to `undefined`, at any depth, and stores an `undefined` array element as `null`. Use `z.unknown().optional()`, and `.nullish()` for an array element.
 - Do not name a field `id`, `createdAt`, `updatedAt`, `and` or `or`, or the tenant field. Core lists them in `reservedFields`.
 - Do not name a field with a `.`, a leading `$`, or `_id`. MongoDB would read it as a path, an operator or the id.
 - Do not name a slug `use`, `router`, `middleware`, `useAfter` or `$context`. Core lists them in `reservedNames`.
@@ -107,6 +108,8 @@ The same checks throw at runtime, with `Lattice:` and the same words:
 - `"createdAt" is a reserved field name`
 - `"closedAt" is a Date; store an ISO string (z.iso.datetime())`
 - `"<path>" has a transform; use a beforeChange hook`
+- `"<path>" is required but takes undefined, and a store leaves out a key set to undefined; make it optional (.optional())`
+- `"<path>" has elements that can be undefined, which a store keeps as null; refuse undefined or allow null (.nullish())`
 - `an index on "deals" names "stag", which is not a field`
 - `serverFields "numbr" is not a field of deals, or is named twice`
 - `deals exposes create, and nothing sets its server field "number"; override create, set it in beforeChange, or give it a default`, at `.collection()`

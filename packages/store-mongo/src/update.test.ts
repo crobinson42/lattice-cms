@@ -88,10 +88,17 @@ describe('insert on MongoStore', () => {
     name: 'Ada',
     email: undefined,
     phone: null,
-    // The driver stores an undefined inside a value as null.
+    // The driver would store an undefined inside a value as null.
     meta: { site: undefined },
+    tags: ['a', undefined],
   };
-  const row = { _id: 'c1', name: 'Ada', phone: null, meta: { site: null } };
+  const row = {
+    _id: 'c1',
+    name: 'Ada',
+    phone: null,
+    meta: {},
+    tags: ['a', null],
+  };
   const stored = () =>
     raw.db(database).collection<{ _id: string }>('contacts').find().toArray();
 

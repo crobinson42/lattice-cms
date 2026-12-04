@@ -56,8 +56,8 @@ Read the decision rules in [AGENTS.md](../../AGENTS.md#decisions) before you rel
 | [0053](0053-each-product-decides-whether-to-adopt-lattice.md) | Each product decides whether to adopt Lattice, and Lattice plans no retrofit work | default | A product needs its existing repositories wrapped as a `CollectionStore`. |
 | [0054](0054-a-store-takes-a-transactions-calls-together.md) | A store takes a transaction's calls together | default | The MongoDB driver supports calls at the same time in a transaction, or waiting in turn makes an app's transactions too slow. |
 | [0055](0055-the-app-chooses-its-write-concern.md) | The app chooses its write concern | default | An app loses a write it relied on because it did not set a write concern, or MongoDB's default becomes majority on every replica set. |
-| [0056](0056-insert-leaves-out-keys-set-to-undefined.md) | Insert leaves out keys set to undefined | default | A collection needs a required field that can hold `undefined`, or the stores get one rule for `undefined` inside a value. |
 | [0057](0057-packages-read-no-files-at-load.md) | Packages read no files at load; a generated constant holds the version | default | The version in a tracer stops being worth a generated file, or TypeScript can import a package's package.json without moving rootDir. |
+| [0059](0059-stored-values-follow-json-for-undefined.md) | Stored values follow JSON for undefined | default | A store can keep `undefined`, or an app needs an array that holds `undefined` and refuses null. |
 
 ## Proposed
 
@@ -67,4 +67,4 @@ These are not decided yet. Treat them as context, not rules.
 | --- | --- | --- | --- |
 | [0058](0058-after-1-0-lattice-follows-semver.md) | After 1.0, Lattice follows semver | lock | An app needs a fix on an older major, or a major release comes more than about twice a year. |
 
-7 superseded records are history and not listed. Do not follow them.
+8 superseded records are history and not listed. Do not follow them.

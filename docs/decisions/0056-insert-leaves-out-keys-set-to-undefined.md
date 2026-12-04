@@ -1,5 +1,6 @@
 ---
-status: accepted
+status: superseded
+superseded_by: 0059
 strength: default
 date: 2026-11-30
 revisit: A collection needs a required field that can hold `undefined`, or the stores get one rule for `undefined` inside a value.

@@ -117,6 +117,21 @@ describe('toFilter', () => {
     expect(toFilter(undefined)).toEqual({});
   });
 
+  it('refuses a field with no operator, or an operator set to undefined', () => {
+    // Mongo reads `{ a: {} }` as equality with an empty object.
+    for (const where of [
+      { a: {} },
+      { a: { eq: undefined } },
+      { a: { eq: 1, ne: undefined } },
+      { or: [{ a: {} }] },
+    ]) {
+      expect(() => toFilter(where)).toThrow(
+        'Lattice: Where field "a" needs each operator to have a value, and at least one operator',
+      );
+    }
+    expect(toFilter({ a: undefined, b: { eq: 1 } })).toEqual({ b: { $eq: 1 } });
+  });
+
   it('maps id to _id', () => {
     expect(toFilter({ id: { in: ['a'] }, or: [{ id: { gt: 'b' } }] })).toEqual({
       $and: [{ _id: { $in: ['a'] } }, { $or: [{ _id: { $gt: 'b' } }] }],
