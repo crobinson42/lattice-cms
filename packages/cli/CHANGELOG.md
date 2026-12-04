@@ -1,5 +1,17 @@
 # @latticecms/cli
 
+## 0.13.0
+
+### Minor Changes
+
+- [#64](https://github.com/crobinson42/lattice-cms/pull/64) [`25c49c1`](https://github.com/crobinson42/lattice-cms/commit/25c49c175e226a913f62e3da8cb3949fe20efc7d) Thanks [@crobinson42](https://github.com/crobinson42)! - Takes `@latticecms/core` 0.15 and `@latticecms/store-mongo` 0.16, whose stored values follow JSON's rule for `undefined`. The cli itself does not change.
+
+### Patch Changes
+
+- Updated dependencies [[`25c49c1`](https://github.com/crobinson42/lattice-cms/commit/25c49c175e226a913f62e3da8cb3949fe20efc7d)]:
+  - @latticecms/core@0.15.0
+  - @latticecms/store-mongo@0.16.0
+
 ## 0.12.0
 
 ### Minor Changes
