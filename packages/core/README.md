@@ -858,7 +858,7 @@ Lattice traces through `@opentelemetry/api`. With no OpenTelemetry SDK registere
 
 - The procedure span is active while the procedure runs. The use case span is its child, or the caller's span's on a direct `useCases.*.execute`.
 - A store's spans, such as MongoStore's, are children of the active span: the procedure's, or the caller's. hexok has no hook around `execute`, so the use case span cannot be made active: a store call is its sibling, not its child.
-- `lattice.outcome` is `ok`, `refused` or `failed`. A refusal (`FORBIDDEN`, `NOT_FOUND`, `VALIDATION`, any declared code) sets `lattice.code` and leaves the status unset: it is the caller's, not a failure. An unexpected throw sets status ERROR, `error.type`, and an exception event.
+- `lattice.outcome` is `ok`, `refused` or `failed`. A refusal (`FORBIDDEN`, `NOT_FOUND`, `VALIDATION`, any declared code) sets `lattice.code` and leaves the status unset: it is the caller's, not a failure. An unexpected throw sets status ERROR and `error.type`, the error's name. It records no exception event, because an error's message and stack can quote a value. The log line carries the error.
 - A guard's refusal, and ts-pf's own input check, happen before the use case's hooks: they show on the procedure span only.
 - A span carries no input, no document and no masked value: only names, ids, codes and outcomes.
 

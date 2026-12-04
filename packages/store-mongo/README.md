@@ -299,7 +299,7 @@ Each store call is one OpenTelemetry client span, a child of the active span, th
 - Attributes: `db.system.name` (`mongodb`), `db.namespace` (the database), `db.operation.name` and `db.collection.name`.
 - A transaction is one `transaction` span, and the calls in it are its children.
 - Migrations and the outbox relay use the driver directly, so their own calls make no spans.
-- A failed call sets status ERROR and `error.type`: Lattice's code, such as `CONFLICT`, the driver's error's name, such as `MongoServerError`, or, when an app's own error ends a transaction, that error's name. It records no exception event. The use case and procedure spans above it do, with the [`MongoStoreCallError`](#errors), so their `error.type` is that name.
+- A failed call sets status ERROR and `error.type`: Lattice's code, such as `CONFLICT`, the driver's error's name, such as `MongoServerError`, or, when an app's own error ends a transaction, that error's name. It records no exception event, and neither do the use case and procedure spans above it. Their `error.type` is the name of the error they see, the [`MongoStoreCallError`](#errors).
 - There is no `db.query.text`. A Mongo filter has no parameters, so its text would carry the values it matches.
 
 ## Errors
