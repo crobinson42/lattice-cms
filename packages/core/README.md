@@ -1839,7 +1839,7 @@ Returns a `Collection` with `slug`, `label`, `schema`, `tenant`, `indexes`, `out
 | array of strings, numbers or enum values | `has`, `nhas`, `exists` |
 | array of anything else, object, anything else | `exists` |
 
-- Several fields or operators must all match. `and` and `or` nest. Null and missing follow MongoDB's semantics.
+- Several fields or operators must all match. `and` and `or` nest. A client's `and` and `or` need at least one filter, or the call is `VALIDATION`; for an unfiltered list, send no `where`. Server code may pass empty ones: an empty `and` matches everything, and an empty `or` matches nothing. Null and missing follow MongoDB's semantics.
 - `contains` is a case-insensitive substring, never a regex.
 - `has` matches an array with an element equal to its value. `nhas` matches an array with no such element. A missing or null array has none, so `nhas` matches it; add `exists: true` to require the array.
 - `sort` is an array such as `['-createdAt', 'title']`. String, number and enum fields sort, optional and nullable ones too. The default is `['-createdAt']`, and `id` is always the last tiebreak. Its JSON Schema lists every key it accepts, so a client sees the valid keys.
