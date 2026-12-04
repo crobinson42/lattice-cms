@@ -331,11 +331,10 @@ MongoStoreCallError: MongoStore: insert users failed with MongoServerError (121)
 
 ## Known differences from `MemoryStore`
 
-Both follow MongoDB's null and missing rules, and both pass the same conformance suite. Three differences remain, and the suite does not cover them:
+Both follow MongoDB's null and missing rules, and both pass the same conformance suite. Both keep a value as JSON would: a key set to `undefined` is left out, at any depth, and an `undefined` array element is `null`. Two differences remain, and the suite does not cover them:
 
 - **String order.** MongoDB compares strings by their UTF-8 bytes, which is code point order. JavaScript compares UTF-16 code units. They agree on everything except U+E000–U+FFFF against characters above U+FFFF, which sort the other way. ASCII and ISO timestamps sort the same.
 - **Case folding in `contains`.** MongoDB's case-insensitive regex and JavaScript's `toLowerCase` can disagree outside ASCII, such as for `ß` and the Turkish `İ`.
-- **`undefined` inside a value.** In an object or an array, `MongoStore` stores it as `null`, and `MemoryStore` keeps it. Neither stores a top-level key set to `undefined`.
 
 ## Tests
 

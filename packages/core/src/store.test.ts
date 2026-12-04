@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LatticeError } from './errors.js';
-import { type CollectionStore, MemoryStore } from './store.js';
+import { type CollectionStore, MemoryStore, stored } from './store.js';
 
 const abortedMessage = /a CONFLICT aborted this transaction/;
 
@@ -9,6 +9,46 @@ async function seeded() {
   await store.insert('posts', { id: 'p1' });
   return store;
 }
+
+describe('stored', () => {
+  it('leaves out keys set to undefined and nulls undefined elements, at any depth', () => {
+    const value = {
+      a: 1,
+      gone: undefined,
+      deep: { gone: undefined, list: [undefined, { gone: undefined }] },
+    };
+    expect(stored(value)).toStrictEqual({
+      a: 1,
+      deep: { list: [null, {}] },
+    });
+    // The argument is left alone.
+    expect(value.deep.list[0]).toBeUndefined();
+    expect(Object.keys(value)).toContain('gone');
+  });
+
+  it('keeps a value that is not a plain object or array as it is', () => {
+    class Point {
+      x = 1;
+      y = undefined;
+    }
+    const point = new Point();
+    const serialized = { a: 1, gone: undefined, toJSON: () => ({ a: 1 }) };
+    const cycle: Record<string, unknown> = { gone: undefined };
+    cycle.self = cycle;
+
+    expect(stored({ point }).point).toBe(point);
+    expect(stored({ serialized }).serialized).toBe(serialized);
+    const copy = stored({ cycle });
+    expect(copy.cycle).not.toHaveProperty('gone');
+    expect(copy.cycle.self).toBe(cycle);
+    expect(stored([1, undefined])).toStrictEqual([1, null]);
+    expect(stored(new Array(2))).toStrictEqual([null, null]);
+    // A key named toJSON is data, not a method.
+    expect(
+      stored({ labels: { toJSON: 'a', toBSON: { gone: undefined } } }),
+    ).toStrictEqual({ labels: { toJSON: 'a', toBSON: {} } });
+  });
+});
 
 // MongoDB runs work again until it times out here, so the store conformance
 // suite cannot hold these cases: MemoryStore fails at once instead.

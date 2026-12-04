@@ -499,7 +499,7 @@ describe('a patch never applies a default', () => {
   );
 });
 
-describe('a new document leaves out keys set to undefined', () => {
+describe('a new document keeps values as a store does', () => {
   const Profiles = collection('profiles', {
     schema: z.object({
       name: z.string(),
@@ -507,8 +507,9 @@ describe('a new document leaves out keys set to undefined', () => {
       bio: z.string().nullish(),
       phone: z.string().nullable(),
       visits: z.number(),
-      // Only a top-level key is left out.
+      // A nested key is left out too, and an array element becomes null.
       links: z.object({ site: z.string().optional() }),
+      tags: z.array(z.string().nullish()),
     }),
   });
 
@@ -519,6 +520,7 @@ describe('a new document leaves out keys set to undefined', () => {
     phone: null,
     visits: 0,
     links: { site: undefined },
+    tags: ['a', undefined],
   };
 
   function profiles(beforeChange?: (data: object) => object) {
@@ -549,7 +551,8 @@ describe('a new document leaves out keys set to undefined', () => {
     name: 'Ada',
     phone: null,
     visits: 0,
-    links: { site: undefined },
+    links: {},
+    tags: ['a', null],
     createdAt: expect.any(String),
     updatedAt: expect.any(String),
   };
@@ -595,11 +598,90 @@ describe('a new document leaves out keys set to undefined', () => {
     expect(Object.keys(ada)).toContain('avatar');
   });
 
-  // A required z.unknown() takes an undefined and refuses a missing key. A
-  // field that may have no value is optional, as z.unknown().optional().
-  it('a required z.unknown() given undefined has no value, so the next update must set it', async () => {
+  it('a nested key and an array element read back the same over JSON', async () => {
+    const { local } = profiles();
+
+    const created = await local.profiles.create(ada);
+
+    expect(JSON.parse(JSON.stringify(created))).toStrictEqual(created);
+  });
+});
+
+describe('a schema a store cannot keep is refused at build', () => {
+  const define = (field: z.ZodType) =>
+    collection('settings', { schema: z.object({ name: z.string(), field }) });
+
+  it.each([
+    ['z.unknown()', z.unknown()],
+    ['z.any()', z.any()],
+    ['z.custom()', z.custom()],
+    ['a union with z.undefined()', z.union([z.string(), z.undefined()])],
+    ['z.undefined()', z.undefined()],
+    ['z.void()', z.void()],
+  ])('a required %s', (_, field) => {
+    expect(() => define(field)).toThrow(
+      'Lattice: "settings.field" is required but takes undefined, and a store leaves out a key set to undefined; make it optional (.optional())',
+    );
+  });
+
+  it('a required key inside an object, an array or a record', () => {
+    const inner = z.object({ value: z.unknown() });
+    expect(() => define(inner)).toThrow('"settings.field.value" is required');
+    expect(() => define(z.array(inner))).toThrow(
+      '"settings.field[].value" is required',
+    );
+    expect(() => define(z.record(z.string(), inner))).toThrow(
+      '"settings.field{}.value" is required',
+    );
+    expect(() => define(inner.optional())).toThrow(
+      '"settings.field.value" is required',
+    );
+    expect(() =>
+      define(z.object({ a: z.string() }).and(z.object({ b: z.unknown() }))),
+    ).toThrow('"settings.field.b" is required');
+    type Node = { readonly value: unknown; readonly children: Node[] };
+    const node: z.ZodType<Node> = z.lazy(() =>
+      z.object({ value: z.unknown(), children: z.array(node) }),
+    );
+    expect(() => define(node)).toThrow('"settings.field.value" is required');
+  });
+
+  it('a recursive z.lazy() that is fine', () => {
+    type Node = { readonly value?: unknown; readonly children: Node[] };
+    const node: z.ZodType<Node> = z.lazy(() =>
+      z.object({ value: z.unknown().optional(), children: z.array(node) }),
+    );
+    expect(() => define(node)).not.toThrow();
+  });
+
+  it('an array or tuple element that takes undefined and refuses null', () => {
+    expect(() => define(z.array(z.string().optional()))).toThrow(
+      'Lattice: "settings.field" has elements that can be undefined, which a store keeps as null; refuse undefined or allow null (.nullish())',
+    );
+    expect(() => define(z.tuple([z.string(), z.string().optional()]))).toThrow(
+      '"settings.field" has elements that can be undefined',
+    );
+  });
+
+  it.each([
+    ['z.unknown().optional()', z.unknown().optional()],
+    ['a default', z.string().default('n').nonoptional()],
+    [
+      'an object with an optional key',
+      z.object({ value: z.unknown().optional() }),
+    ],
+    ['an array of z.unknown()', z.array(z.unknown())],
+    ['an array of nullish elements', z.array(z.string().nullish())],
+    ['an array with a defaulted element', z.array(z.string().default('x'))],
+    ['a record of z.unknown()', z.record(z.string(), z.unknown())],
+    ['an async refinement', z.string().refine(async () => true)],
+  ])('but not %s', (_, field) => {
+    expect(() => define(field)).not.toThrow();
+  });
+
+  it('so the next update of an optional z.unknown() given undefined works', async () => {
     const Settings = collection('settings', {
-      schema: z.object({ name: z.string(), value: z.unknown() }),
+      schema: z.object({ name: z.string(), value: z.unknown().optional() }),
     });
     const published: unknown[] = [];
     const { app } = framework({ family: AppUseCase })
@@ -612,7 +694,10 @@ describe('a new document leaves out keys set to undefined', () => {
           },
         },
       });
-    const local = createLocalClient(app, { context: callContext() });
+    const local = createLocalClient(app, {
+      context: callContext(),
+      validation: { output: true },
+    });
 
     const created = await local.settings.create({
       name: 'theme',
@@ -620,30 +705,13 @@ describe('a new document leaves out keys set to undefined', () => {
     });
 
     expect(created).not.toHaveProperty('value');
-    expect(() => Settings.events.created.parse(published[0])).toThrow(
-      expect.objectContaining({ code: 'VALIDATION' }),
-    );
-    // With ts-pf's output checks, which are off by default, create fails
-    // after its row is stored, and so does each read of that row.
-    const checked = createLocalClient(app, {
-      context: callContext(),
-      validation: { output: true },
-    });
-    const internal = { code: 'INTERNAL' };
-    await expect(
-      checked.settings.create({ name: 'size', value: undefined }),
-    ).rejects.toMatchObject(internal);
-    expect((await local.settings.find({})).docs).toHaveLength(2);
-    await expect(
-      checked.settings.get({ id: created.id }),
-    ).rejects.toMatchObject(internal);
-
-    await expect(
-      local.settings.update({ id: created.id, name: 'colors' }),
-    ).rejects.toMatchObject({ code: 'VALIDATION' });
     expect(
-      await local.settings.update({ id: created.id, value: 'dark' }),
-    ).toMatchObject({ name: 'theme', value: 'dark' });
+      await local.settings.update({ id: created.id, name: 'colors' }),
+    ).toMatchObject({ name: 'colors' });
+    const sent: unknown = JSON.parse(JSON.stringify(published[0]));
+    expect(Settings.events.created.parse(sent).payload.doc).toStrictEqual(
+      created,
+    );
   });
 });
 

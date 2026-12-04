@@ -322,13 +322,12 @@ function operandSchema(op: string, value: z.core.$ZodType): z.core.$ZodType {
 }
 
 /**
- * How a validator marks an absent key: `z.optional` for a client's `Where`,
- * or `z.exactOptional` for one that app code built, which refuses a key that
- * is present but undefined.
+ * The operators of one field. Each is `exactOptional`, which refuses one that
+ * is present but undefined, and the field needs at least one: either would
+ * match more rows than the caller named (0059). Over JSON, `{ eq: undefined }`
+ * arrives as `{}`.
  */
-type Absent = (schema: z.core.$ZodType) => z.core.$ZodType;
-
-function fieldSchema(field: z.core.$ZodType, absent: Absent): z.ZodObject {
+function fieldSchema(field: z.core.$ZodType): z.ZodType {
   const kind = kindOf(field);
   // An enum's values are checked by its own schema, without wrappers such as
   // catch, which would accept anything. An array's operand is one element.
@@ -337,13 +336,19 @@ function fieldSchema(field: z.core.$ZodType, absent: Absent): z.ZodObject {
     element === undefined
       ? valueSchema(kind, unwrap(field))
       : valueSchema(kindOf(element), unwrap(element));
-  return z.strictObject(
-    Object.fromEntries(
-      Object.entries(operators)
-        .filter(([, kinds]) => kinds.some((k) => k === kind))
-        .map(([op]) => [op, absent(operandSchema(op, value))]),
-    ),
-  );
+  return z
+    .strictObject(
+      Object.fromEntries(
+        Object.entries(operators)
+          .filter(([, kinds]) => kinds.some((k) => k === kind))
+          .map(([op]) => [op, z.exactOptional(operandSchema(op, value))]),
+      ),
+    )
+    .refine((ops) => Object.keys(ops).length > 0, {
+      message: 'a field needs at least one operator',
+      // An unknown operator is its own issue, and leaves the output empty.
+      when: ({ issues }) => issues.length === 0,
+    });
 }
 
 /**
@@ -358,7 +363,8 @@ export function whereSchema<S extends z.ZodObject>(
 export function whereSchema(schema: z.ZodObject): z.ZodType {
   const fields = Object.fromEntries(
     Object.entries(schema.shape).map(([name, field]) => {
-      const entry = z.optional(fieldSchema(field, z.optional));
+      // A field set to undefined is left out, as a missing one is.
+      const entry = z.optional(fieldSchema(field));
       // The family guard refuses it for a caller who may not read it; the
       // description reaches JSON Schema, so OpenAPI and MCP say so.
       return [
@@ -383,11 +389,10 @@ const codeWheres = new WeakMap<z.ZodObject, z.ZodType>();
 
 /**
  * The validator of a `Where` that app code built, on documents of
- * `schema`. It is stricter than a client's where an undefined value would
- * widen the filter: a key that is present must hold a value, and a field
- * must name an operator. It is looser
- * where code builds the filter from a list: an empty `or` is allowed, and
- * matches nothing, and an empty `and` matches everything.
+ * `schema`. It is stricter than a client's in one way: a field set to
+ * undefined is refused, not left out. It is looser where code builds the
+ * filter from a list: an empty `or` is allowed, and matches nothing, and an
+ * empty `and` matches everything.
  */
 function codeWhereSchema(schema: z.ZodObject): z.ZodType {
   const known = codeWheres.get(schema);
@@ -395,14 +400,7 @@ function codeWhereSchema(schema: z.ZodObject): z.ZodType {
   const fields = Object.fromEntries(
     Object.entries(schema.shape).map(([name, field]) => [
       name,
-      // A field with no operator matches every row in MemoryStore. It is
-      // what `{ eq: undefined }` becomes once it passes through JSON.
-      z.exactOptional(
-        fieldSchema(field, z.exactOptional).refine(
-          (ops) => Object.keys(ops).length > 0,
-          'a field needs at least one operator',
-        ),
-      ),
+      z.exactOptional(fieldSchema(field)),
     ]),
   );
   const clauses = z.exactOptional(z.array(z.lazy(() => where)));
@@ -559,6 +557,32 @@ function isClauses(
   condition: FieldOps | readonly AnyWhere[],
 ): condition is readonly AnyWhere[] {
   return Array.isArray(condition);
+}
+
+/**
+ * Throws when a field of `where`, at any depth, has no operator, or an
+ * operator set to undefined. Either would match more rows than the caller
+ * named (0059). The error names the field, never a value. A field set to
+ * undefined is left out, as a missing one is.
+ */
+export function checkStoreWhere(where: AnyWhere | undefined): void {
+  if (where === undefined) return;
+  for (const [field, condition] of Object.entries(where)) {
+    if (condition === undefined) continue;
+    if (isClauses(condition)) {
+      for (const clause of condition) checkStoreWhere(clause);
+      continue;
+    }
+    const operands =
+      typeof condition === 'object' && condition !== null
+        ? Object.values(condition)
+        : [];
+    if (operands.length === 0 || operands.includes(undefined)) {
+      throw new Error(
+        `Lattice: Where field "${field}" needs each operator to have a value, and at least one operator`,
+      );
+    }
+  }
 }
 
 /** Whether `doc` matches a parsed `where`. The in-memory store's filter. */

@@ -33,7 +33,6 @@ const nothing: Document = { $expr: false };
 function conditions(ops: FieldOps): [string, unknown][] {
   const out: [string, unknown][] = [];
   for (const [op, value] of Object.entries(ops)) {
-    if (value === undefined) continue;
     switch (op) {
       case 'eq':
       case 'ne':
@@ -80,6 +79,15 @@ function conditions(ops: FieldOps): [string, unknown][] {
  * `exists: false`), when each gets its own clause.
  */
 function fieldFilter(field: string, ops: FieldOps): Document {
+  const operands =
+    typeof ops === 'object' && ops !== null ? Object.values(ops) : [];
+  if (operands.length === 0 || operands.includes(undefined)) {
+    // Mongo would read `{ field: {} }` as equality with an empty object, and
+    // a dropped operand would widen the filter (0059).
+    throw new OwnError(
+      `Lattice: Where field "${field}" needs each operator to have a value, and at least one operator`,
+    );
+  }
   const name = mongoField(field);
   const pairs = conditions(ops);
   const operators = pairs.map(([op]) => op);

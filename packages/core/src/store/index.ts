@@ -22,5 +22,6 @@ export {
   type Page,
   type Patch,
   type StoredDoc,
+  stored,
 } from '../store.js';
 export type { AnyWhere, FieldOps } from '../where.js';

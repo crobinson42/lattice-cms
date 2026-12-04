@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { Adapter, Port } from 'hexok';
 import { LatticeError } from './errors.js';
 import { after, compareDocs, encodeCursor, orderOf } from './sort.js';
-import { type AnyWhere, matches } from './where.js';
+import { type AnyWhere, checkStoreWhere, matches } from './where.js';
 
 /** A stored document. Every collection's documents have an `id`. */
 export type StoredDoc = {
@@ -11,19 +11,53 @@ export type StoredDoc = {
   readonly [field: string]: unknown;
 };
 
-/** A shallow change to a document. A key set to undefined removes the field. */
+/**
+ * A shallow change to a document. A key set to undefined removes the field.
+ * A store keeps each value as `stored` gives it.
+ */
 export type Patch = { readonly id?: never; readonly [field: string]: unknown };
 
 /**
- * A copy of `doc` without its keys set to undefined: a stored row has none.
- * Nested values keep theirs.
+ * `value` as a store keeps it, by JSON's rule for `undefined`: a key set to
+ * undefined is left out, at any depth, and an undefined array element is
+ * null. Neither MongoDB nor JSON has `undefined`, and leaving an element out
+ * would move the ones after it (0059). Plain objects and arrays are copied.
+ * Other values, and one that serializes itself (`toJSON` or `toBSON`), are
+ * kept as they are. A value that contains itself is copied until it repeats,
+ * where the original is kept, for the store to write or refuse.
  */
-export function withoutUndefined<D extends object>(doc: D): D {
-  const copy = { ...doc };
-  for (const [key, value] of Object.entries(copy)) {
-    if (value === undefined) Reflect.deleteProperty(copy, key);
-  }
+export function stored<V>(value: V): V {
+  return copied(value, new Set()) as V;
+}
+
+function copied(value: unknown, within: Set<object>): unknown {
+  const array = Array.isArray(value);
+  if (!array && !isPlainObject(value)) return value;
+  if (within.has(value)) return value;
+  within.add(value);
+  const copy = array
+    ? // Array.from visits holes too, which map would keep.
+      Array.from(value, (element) =>
+        element === undefined ? null : copied(element, within),
+      )
+    : Object.fromEntries(
+        Object.entries(value)
+          .filter(([, field]) => field !== undefined)
+          .map(([key, field]) => [key, copied(field, within)]),
+      );
+  within.delete(value);
   return copy;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) return false;
+  const proto = Object.getPrototypeOf(value);
+  // A method, not a key: a record keyed by user input may hold "toJSON".
+  return (
+    (proto === Object.prototype || proto === null) &&
+    typeof Reflect.get(value, 'toJSON') !== 'function' &&
+    typeof Reflect.get(value, 'toBSON') !== 'function'
+  );
 }
 
 export type FindQuery = {
@@ -123,8 +157,8 @@ export abstract class CollectionStore extends Port('CollectionStore') {
     where?: AnyWhere,
   ): Promise<StoredDoc[]>;
   /**
-   * Stores `doc` without its keys set to undefined, as `update` removes
-   * them. Throws `CONFLICT` when the id exists, with `fields: ['id']`, or
+   * Stores `doc` as `stored` gives it: without keys set to undefined, at any
+   * depth, as `update` removes a top-level one. Throws `CONFLICT` when the id exists, with `fields: ['id']`, or
    * when a unique index would break, with that index's fields.
    */
   abstract insert(collection: string, doc: StoredDoc): Promise<void>;
@@ -387,6 +421,7 @@ export class MemoryStore extends Adapter(CollectionStore) {
 
   async count(collection: string, where?: AnyWhere): Promise<number> {
     this.live();
+    checkStoreWhere(where);
     let count = 0;
     for (const doc of this.rows(collection).values()) {
       if (where === undefined || matches(doc, where)) count += 1;
@@ -397,6 +432,7 @@ export class MemoryStore extends Adapter(CollectionStore) {
   async countBy(query: CountByQuery): Promise<Groups> {
     this.live();
     const { collection, field, where, limit } = query;
+    checkStoreWhere(where);
     const counts = new Map<Group['key'], number>();
     for (const doc of this.rows(collection).values()) {
       if (where !== undefined && !matches(doc, where)) continue;
@@ -415,6 +451,7 @@ export class MemoryStore extends Adapter(CollectionStore) {
     id: string,
     where: AnyWhere | undefined,
   ): StoredDoc | undefined {
+    checkStoreWhere(where);
     const doc = this.rows(collection).get(id);
     if (doc === undefined) return undefined;
     return where === undefined || matches(doc, where) ? doc : undefined;
@@ -422,6 +459,7 @@ export class MemoryStore extends Adapter(CollectionStore) {
 
   async find(query: FindQuery): Promise<Page> {
     this.live();
+    checkStoreWhere(query.where);
     const order = orderOf(query.sort, query.optional);
     const start =
       query.after === undefined ? undefined : after(order, query.after);
@@ -461,6 +499,7 @@ export class MemoryStore extends Adapter(CollectionStore) {
     where?: AnyWhere,
   ): Promise<StoredDoc[]> {
     this.live();
+    checkStoreWhere(where);
     return ids.flatMap((id) => {
       const doc = this.visible(collection, id, where);
       return doc === undefined ? [] : [structuredClone(doc)];
@@ -472,7 +511,7 @@ export class MemoryStore extends Adapter(CollectionStore) {
     if (this.rows(collection).has(doc.id)) {
       throw this.clash(collection, doc.id, ['id']);
     }
-    const row = withoutUndefined(doc);
+    const row = stored(doc);
     this.checkIndexes(collection, row);
     this.write(collection, row.id, structuredClone(row));
   }
@@ -487,7 +526,7 @@ export class MemoryStore extends Adapter(CollectionStore) {
     const existing = this.visible(collection, id, where);
     if (existing === undefined) return null;
     const doc: StoredDoc = structuredClone(
-      withoutUndefined({ ...existing, ...patch, id }),
+      stored({ ...existing, ...patch, id }),
     );
     this.checkIndexes(collection, doc);
     this.write(collection, id, doc);

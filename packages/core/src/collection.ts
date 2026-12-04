@@ -677,6 +677,34 @@ function children(schema: z.core.$ZodType): [z.core.$ZodType, string][] {
   if (schema instanceof z.core.$ZodArray) {
     return [[schema._zod.def.element, '[]']];
   }
+  if (schema instanceof z.core.$ZodTuple) {
+    const { items, rest } = schema._zod.def;
+    return [
+      ...items.map((item, index): [z.core.$ZodType, string] => [
+        item,
+        `[${index}]`,
+      ]),
+      ...(rest === null ? [] : [[rest, '[]'] as [z.core.$ZodType, string]]),
+    ];
+  }
+  if (schema instanceof z.core.$ZodRecord) {
+    return [[schema._zod.def.valueType, '{}']];
+  }
+  if (schema instanceof z.core.$ZodIntersection) {
+    return [
+      [schema._zod.def.left, ''],
+      [schema._zod.def.right, ''],
+    ];
+  }
+  if (schema instanceof z.core.$ZodLazy) {
+    // A getter that throws, such as one whose schema is not defined yet,
+    // leaves nothing to check.
+    try {
+      return [[schema._zod.def.getter(), '']];
+    } catch {
+      return [];
+    }
+  }
   if (schema instanceof z.core.$ZodObject) {
     return Object.entries(schema._zod.def.shape).map(([key, field]) => [
       field,
@@ -686,12 +714,81 @@ function children(schema: z.core.$ZodType): [z.core.$ZodType, string][] {
   return [];
 }
 
+/** Whether `schema` accepts `value`. A refinement that throws, or is async, refuses it. */
+function takes(schema: z.core.$ZodType, value: unknown): boolean {
+  try {
+    return z.safeParse(schema, value).success;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether `schema` accepts undefined and keeps it, as a default would not. */
+function keepsUndefined(schema: z.core.$ZodType): boolean {
+  try {
+    const result = z.safeParse(schema, undefined);
+    return result.success && result.data === undefined;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Refuses a value a store cannot keep (0059). A store leaves out a key set to
+ * undefined, so a required key must refuse undefined. It stores an undefined
+ * array element as null, so an element that takes undefined must take null.
+ */
+function checkStorable(path: string, schema: z.core.$ZodType): void {
+  if (schema instanceof z.core.$ZodObject) {
+    for (const [key, field] of Object.entries(schema._zod.def.shape)) {
+      checkKey(`${path}.${key}`, field);
+    }
+  }
+  const elements =
+    schema instanceof z.core.$ZodArray
+      ? [schema._zod.def.element]
+      : schema instanceof z.core.$ZodTuple
+        ? [
+            ...schema._zod.def.items,
+            ...(schema._zod.def.rest === null ? [] : [schema._zod.def.rest]),
+          ]
+        : [];
+  for (const element of elements) {
+    if (keepsUndefined(element) && !takes(element, null)) {
+      throw new Error(
+        `Lattice: "${path}" has elements that can be undefined, which a store keeps as null; refuse undefined or allow null (.nullish())`,
+      );
+    }
+  }
+}
+
+/** Refuses a required key that takes undefined (0059). */
+function checkKey(path: string, field: z.core.$ZodType): void {
+  if (
+    keepsUndefined(field) &&
+    !takes(z.object({ key: field as z.ZodType }), {})
+  ) {
+    throw new Error(
+      `Lattice: "${path}" is required but takes undefined, and a store leaves out a key set to undefined; make it optional (.optional())`,
+    );
+  }
+}
+
 /**
  * Rejects field forms the contract cannot carry honestly. A Date reaches an
  * HTTP client as a string. A transform hides a field's kind, so a `Where` on
  * it cannot be checked; normalizing belongs in a beforeChange hook (0012).
+ * A value a store cannot keep is refused too (0059).
  */
-function checkField(path: string, schema: z.core.$ZodType): void {
+function checkField(
+  path: string,
+  schema: z.core.$ZodType,
+  checked = new Set<z.core.$ZodType>(),
+): void {
+  // A recursive z.lazy() reaches the same schema again.
+  if (checked.has(schema)) return;
+  checked.add(schema);
+  checkStorable(path, schema);
   const { type } = schema._zod.def;
   if (type === 'date') {
     throw new Error(
@@ -704,7 +801,7 @@ function checkField(path: string, schema: z.core.$ZodType): void {
     );
   }
   for (const [child, suffix] of children(schema)) {
-    checkField(`${path}${suffix}`, child);
+    checkField(`${path}${suffix}`, child, checked);
   }
 }
 
@@ -812,6 +909,7 @@ export function collection<
       throw new Error(`Lattice: "${name}" is a reserved field name`);
     }
     if (isStoreName(name)) throw new Error(`Lattice: ${storeNameError(name)}`);
+    checkKey(`${slug}.${name}`, field);
     checkField(`${slug}.${name}`, field);
   }
   const names = Object.keys(options.schema.shape);

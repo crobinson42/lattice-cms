@@ -12,6 +12,7 @@ import {
   type Page,
   type Patch,
   type StoredDoc,
+  stored,
 } from '@latticecms/core/store';
 import type {
   ClientSession,
@@ -496,8 +497,8 @@ function byId(id: string, where: AnyWhere | undefined): Document {
 }
 
 /**
- * A patch as a Mongo update: `$set` for each value, `$unset` for each key
- * set to undefined. `id` is never written, even when a JavaScript caller
+ * A patch as a Mongo update: `$set` for each value, as `stored` gives it, and
+ * `$unset` for each key set to undefined. `id` is never written, even when a JavaScript caller
  * passes one. Undefined when the patch changes nothing.
  */
 function updateOf(patch: Patch): Document | undefined {
@@ -506,7 +507,7 @@ function updateOf(patch: Patch): Document | undefined {
   for (const [field, value] of Object.entries(patch)) {
     if (field === 'id') continue;
     if (value === undefined) unset[field] = '';
-    else set[field] = value;
+    else set[field] = stored(value);
   }
   const update: Document = {};
   if (Object.keys(set).length > 0) update.$set = set;
