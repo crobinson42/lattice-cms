@@ -405,6 +405,32 @@ describe('populate', () => {
     });
     expectTypeOf(got.authorId).toEqualTypeOf<User | Withheld>();
     expect(got.authorId).toEqual(ada);
+
+    const page = await useCases.posts.find.execute(ctx(), {});
+    expectTypeOf<(typeof page.docs)[number]>().toEqualTypeOf<Post>();
+    const populated = await useCases.posts.find.execute(ctx(), {
+      populate: ['authorId'],
+    });
+    expectTypeOf<(typeof populated.docs)[number]['authorId']>().toEqualTypeOf<
+      User | Withheld
+    >();
+    expect(populated.docs[0]?.authorId).toEqual(ada);
+    // A list that is not a tuple may or may not hold a key, so each ref it
+    // names is either the id or the document.
+    const keys: 'authorId'[] = ['authorId'];
+    const wide = await useCases.posts.find.execute(ctx(), { populate: keys });
+    expectTypeOf<(typeof wide.docs)[number]['authorId']>().toEqualTypeOf<
+      string | User | Withheld
+    >();
+
+    const links = await useCases.posts.categories.list.execute(ctx(), {
+      id: post.id,
+      populate: ['categoriesId'],
+    });
+    expectTypeOf<(typeof links.docs)[number]['categoriesId']>().toEqualTypeOf<
+      Category | Withheld
+    >();
+    expect(links.docs.map((link) => link.categoriesId.id)).toHaveLength(2);
   });
 });
 

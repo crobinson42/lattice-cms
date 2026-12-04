@@ -62,6 +62,8 @@ jobs:
       # How a procedure's type cost grows with the number of collections.
       # type-check has built core, which this measures.
       - run: npm run type-cost -w @latticecms/core
+      # An app of 17 collections emits its declarations, with no annotation.
+      - run: npm run declarations -w @latticecms/core
       - run: npm run test
       - run: npm run build
 

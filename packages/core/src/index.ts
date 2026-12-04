@@ -5,18 +5,22 @@ export {
   unscoped,
 } from './access.js';
 export {
+  type Built,
   type Contract,
   type CreateInput,
   type Framework,
   framework,
-  type ReadUseCase,
+  type Repos,
   reservedNames,
   type UpdateInput,
+  type UseCases,
 } from './build.js';
 export {
   type Action,
   type Collection,
+  type CollectionEvent,
   collection,
+  type EventClassOf,
   type RelationsOf,
   reservedFields,
 } from './collection.js';
