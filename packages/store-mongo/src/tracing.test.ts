@@ -252,7 +252,7 @@ describe('MongoStore spans', () => {
         'lattice.outcome': 'failed',
         'error.type': 'MongoStoreCallError',
       });
-      expect(failed.events.map((event) => event.name)).toEqual(['exception']);
+      expect(failed.events).toEqual([]);
     }
     expect(reveals(recordedValues(exporter.getFinishedSpans()), secret)).toBe(
       false,

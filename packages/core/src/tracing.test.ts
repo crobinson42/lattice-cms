@@ -375,7 +375,7 @@ describe('spans', () => {
     expect(span('deals/find').status.code).toBe(SpanStatusCode.UNSET);
   });
 
-  it('record an unexpected throw as an error with an exception event', async () => {
+  it('record an unexpected throw as an error with no exception event', async () => {
     const { local } = await setup(new DownStore());
 
     await codeOf(local().deals.find({}));
@@ -386,9 +386,7 @@ describe('spans', () => {
         'lattice.outcome': 'failed',
         'error.type': 'Error',
       });
-      expect(span(name).events.map((event) => event.name)).toEqual([
-        'exception',
-      ]);
+      expect(span(name).events).toEqual([]);
     }
   });
 
