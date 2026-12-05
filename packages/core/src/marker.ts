@@ -1,7 +1,14 @@
 import { z } from 'zod';
 
-/** A maskable field as the marker records it: its collection and name. */
-export type Masked = { readonly collection: string; readonly field: string };
+/**
+ * A maskable field as the marker records it: its collection and name. A
+ * hidden field is withheld from every client, whatever its rules.
+ */
+export type Masked = {
+  readonly collection: string;
+  readonly field: string;
+  readonly hidden?: true;
+};
 
 /**
  * The check that marks a maskable field. It accepts every value, and a
@@ -26,7 +33,8 @@ export function markOf(schema: z.core.$ZodType): Masked | undefined {
 /**
  * `schema` with the mask marker added: a clone, never the app's schema. The
  * clone keeps the app's meta, such as a `title`, and adds
- * `x-lattice-maskable`, so the field's JSON Schema says it may be withheld.
+ * `x-lattice-maskable`, so the field's JSON Schema says it may be withheld,
+ * or `x-lattice-hidden` for a field no client receives.
  */
 export function marked<T extends z.core.$ZodType>(
   schema: T,
@@ -48,7 +56,7 @@ export function marked<T extends z.core.$ZodType>(
   );
   z.globalRegistry.add(clone, {
     ...z.globalRegistry.get(clone),
-    'x-lattice-maskable': true,
+    [masked.hidden === true ? 'x-lattice-hidden' : 'x-lattice-maskable']: true,
   });
   return clone;
 }

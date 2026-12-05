@@ -4,27 +4,31 @@ import { LatticeError } from './errors.js';
 import { type Masked, marked, markOf } from './marker.js';
 import { innerOf } from './where.js';
 
-/** `Shape` with each maskable field optional, as a client may receive it. */
-export type MaskShape<Shape extends z.core.$ZodShape, M extends string> = {
-  [K in keyof Shape]: K extends M ? z.ZodOptional<Shape[K]> : Shape[K];
-};
-
 /**
  * The shapes a collection's outputs are built from: `stored`, with each
- * maskable field marked, and `client`, with each marked and optional.
+ * maskable and hidden field marked, and `client`, with each marked and
+ * optional. A hidden field's client schema is `never`: no client receives
+ * it, and the mask removes it wherever the field's marker goes, through
+ * `.pick()` and `.extend()` too. Its static type leaves it out
+ * (`ClientOutput`).
  */
-export function maskShapes<Shape extends z.core.$ZodShape, M extends string>(
-  slug: string,
-  shape: Shape,
-  maskable: readonly M[],
-): { readonly stored: Shape; readonly client: MaskShape<Shape, M> };
 export function maskShapes(
   slug: string,
   shape: z.core.$ZodShape,
   maskable: readonly string[],
+  hidden: readonly string[],
 ): { readonly stored: z.core.$ZodShape; readonly client: z.core.$ZodShape } {
   const stored: Record<string, z.core.$ZodType> = { ...shape };
   const client: Record<string, z.core.$ZodType> = { ...shape };
+  for (const field of hidden) {
+    const schema = shape[field];
+    if (schema === undefined) continue;
+    const mark = { collection: slug, field, hidden: true } as const;
+    stored[field] = marked(schema, mark);
+    client[field] = z
+      .optional(marked(z.never(), mark))
+      .describe('Never sent to a client.');
+  }
   for (const field of maskable) {
     const schema = shape[field];
     if (schema === undefined) continue;
@@ -39,28 +43,36 @@ export function maskShapes(
 }
 
 /**
- * Where in an output a withheld field is removed. Built once per procedure
- * from its output schema; only the parts that hold a masked field.
+ * What a client receives of an output: each object cut to the keys its
+ * schema declares, as a Zod parse would, with each withheld field removed.
+ * Built once per procedure from its output schema. Cutting undeclared keys
+ * keeps a field out of an output that does not declare it, such as a
+ * method's `clientOutput.pick({ name: true })` that returns a whole document
+ * (0064).
  */
-export type MaskPlan =
-  | {
-      readonly kind: 'object';
-      readonly keys: ReadonlyMap<
-        string,
-        { readonly masked?: Masked; readonly child?: MaskPlan }
-      >;
-    }
-  | { readonly kind: 'array'; readonly item: MaskPlan }
-  | { readonly kind: 'record'; readonly value: MaskPlan }
-  | {
-      readonly kind: 'tuple';
-      readonly items: readonly (MaskPlan | undefined)[];
-      readonly rest: MaskPlan | undefined;
-    }
-  // A union or an intersection: the value may match any branch, so every
-  // branch's masks apply. A key is only ever removed, so this can over-mask
-  // a same-named key of another branch, never under-mask.
-  | { readonly kind: 'each'; readonly plans: readonly MaskPlan[] };
+export type MaskPlan = {
+  /** Applies when the value is an object. */
+  readonly object?: ObjectPlan;
+  /** Applies when the value is an array. */
+  readonly list?: ListPlan;
+};
+type KeyPlan = {
+  /** The key's marks, one from each branch that marks it. */
+  readonly masked: readonly Masked[];
+  readonly child?: MaskPlan;
+};
+type ObjectPlan = {
+  /** Every declared key, with what to do to its value. */
+  readonly keys: ReadonlyMap<string, KeyPlan>;
+  /** An undeclared key: cut, kept whole, or kept under a plan. */
+  readonly extra: MaskPlan | 'keep' | 'cut';
+};
+type ListPlan = {
+  /** Each fixed item's plan; undefined keeps it whole. */
+  readonly items: readonly (MaskPlan | undefined)[];
+  /** An item past `items`: kept under a plan, kept whole, or cut. */
+  readonly rest: MaskPlan | 'keep' | 'cut';
+};
 
 /** The name of a schema kind Lattice cannot see through, or undefined. */
 function opaque(schema: z.core.$ZodType): string | undefined {
@@ -74,13 +86,32 @@ function opaque(schema: z.core.$ZodType): string | undefined {
   return undefined;
 }
 
+/** Schema kinds that hold no object or array, so nothing in them is cut. */
+const leaves: ReadonlySet<string> = new Set([
+  'string',
+  'number',
+  'int',
+  'bigint',
+  'boolean',
+  'null',
+  'undefined',
+  'void',
+  'date',
+  'enum',
+  'literal',
+  'never',
+  'nan',
+  'template_literal',
+  'symbol',
+]);
+
 /**
- * The mask plan of an output schema, or undefined when nothing in it is
- * masked. `where` names the procedure, for errors. It sees through objects,
- * arrays, records, tuples, unions, intersections and the optional, nullable,
- * default, readonly and catch wrappers. A schema it cannot see through
- * throws, so no masked field can hide inside one. A masked field must be
- * optional where it sits: a client may not receive it.
+ * The mask plan of an output schema, or undefined when it holds no object
+ * or array. `where` names the procedure, for errors. It sees through
+ * objects, arrays, records, tuples, unions, intersections, the wrappers
+ * `innerOf` knows, and plain values. Any other schema throws, so no field
+ * can pass inside one. A masked field must be optional where it sits: a
+ * client may not receive it.
  */
 export function maskPlan(
   schema: z.core.$ZodType,
@@ -89,9 +120,20 @@ export function maskPlan(
   const fail = (message: string): never => {
     throw new Error(`Lattice: the output of "${where}" ${message}`);
   };
-  const visit = (node: z.core.$ZodType): MaskPlan | undefined => {
+  // A schema used twice gets one plan, and plans merge once per set, so a
+  // union nested in unions costs no more than its parts.
+  const plans = new Map<z.core.$ZodType, MaskPlan | undefined>();
+  const visiting = new Set<z.core.$ZodType>();
+  const ids = new Map<MaskPlan, number>();
+  const merges = new Map<string, MaskPlan | undefined>();
+
+  /** `node`'s plan. `marked` skips the check of a marked field's own mark. */
+  const visit = (
+    node: z.core.$ZodType,
+    marked = false,
+  ): MaskPlan | undefined => {
     const mark = markOf(node);
-    if (mark !== undefined) {
+    if (mark !== undefined && !marked) {
       fail(
         `holds ${mark.collection}.${mark.field} where it is required; declare it optional: use the collection's clientOutput`,
       );
@@ -103,66 +145,188 @@ export function maskPlan(
       );
     }
     const inner = innerOf(node);
-    if (inner !== undefined) return visit(inner);
+    if (inner !== undefined) return visit(inner, marked);
+    if (leaves.has(node._zod.def.type)) return undefined;
+    if (plans.has(node)) return plans.get(node);
+    if (visiting.has(node)) {
+      fail(
+        'is recursive, which Lattice cannot see through to mask a field; declare a plain schema',
+      );
+    }
+    visiting.add(node);
+    const plan = build(node);
+    visiting.delete(node);
+    plans.set(node, plan);
+    return plan;
+  };
+
+  const build = (node: z.core.$ZodType): MaskPlan | undefined => {
     if (node instanceof z.core.$ZodObject) {
-      const keys = new Map<string, { masked?: Masked; child?: MaskPlan }>();
+      const keys = new Map<string, KeyPlan>();
       for (const [key, field] of Object.entries(node._zod.def.shape)) {
         const found = maskedField(field);
-        if (found !== undefined) {
-          if (!found.optional) {
-            fail(
-              `holds ${found.masked.collection}.${found.masked.field} where it is required, as "${key}"; declare it optional: use the collection's clientOutput`,
-            );
-          }
-          keys.set(key, { masked: found.masked });
-          continue;
+        if (found !== undefined && !found.optional) {
+          fail(
+            `holds ${found.masked.collection}.${found.masked.field} where it is required, as "${key}"; declare it optional: use the collection's clientOutput`,
+          );
         }
-        const child = visit(field);
-        if (child !== undefined) keys.set(key, { child });
+        const child =
+          found === undefined ? visit(field) : visit(found.node, true);
+        keys.set(key, {
+          masked: found === undefined ? [] : [found.masked],
+          ...(child === undefined ? {} : { child }),
+        });
       }
-      return keys.size === 0 ? undefined : { kind: 'object', keys };
-    }
-    if (node instanceof z.core.$ZodArray) {
-      const item = visit(node._zod.def.element);
-      return item === undefined ? undefined : { kind: 'array', item };
+      return { object: { keys, extra: extraOf(node._zod.def.catchall) } };
     }
     if (node instanceof z.core.$ZodRecord) {
-      const value = visit(node._zod.def.valueType);
-      return value === undefined ? undefined : { kind: 'record', value };
+      return {
+        object: { keys: new Map(), extra: extraOf(node._zod.def.valueType) },
+      };
+    }
+    if (node instanceof z.core.$ZodArray) {
+      return {
+        list: { items: [], rest: visit(node._zod.def.element) ?? 'keep' },
+      };
     }
     if (node instanceof z.core.$ZodTuple) {
-      const items = node._zod.def.items.map(visit);
-      const { rest: restSchema } = node._zod.def;
-      const rest = restSchema === null ? undefined : visit(restSchema);
-      return items.every((item) => item === undefined) && rest === undefined
-        ? undefined
-        : { kind: 'tuple', items, rest };
+      const { items, rest } = node._zod.def;
+      return {
+        list: {
+          items: items.map((item) => visit(item)),
+          rest: rest === null ? 'cut' : (visit(rest) ?? 'keep'),
+        },
+      };
     }
-    const branches =
-      node instanceof z.core.$ZodUnion
-        ? node._zod.def.options
-        : node instanceof z.core.$ZodIntersection
-          ? [node._zod.def.left, node._zod.def.right]
-          : [];
-    const plans = branches.flatMap((branch) => visit(branch) ?? []);
-    return plans.length === 0 ? undefined : { kind: 'each', plans };
+    if (node instanceof z.core.$ZodUnion) {
+      return merge(
+        node._zod.def.options.flatMap((option) => visit(option) ?? []),
+      );
+    }
+    if (node instanceof z.core.$ZodIntersection) {
+      const { left, right } = node._zod.def;
+      return merge([left, right].flatMap((side) => visit(side) ?? []));
+    }
+    return fail(
+      `has a ${node._zod.def.type} schema, which Lattice cannot see through to mask a field; declare a plain schema`,
+    );
   };
+
+  /** What an object does with an undeclared key, from its catchall. */
+  const extraOf = (
+    catchall: z.core.$ZodType | undefined,
+  ): ObjectPlan['extra'] => {
+    if (catchall === undefined || catchall instanceof z.core.$ZodNever) {
+      return 'cut';
+    }
+    if (
+      catchall instanceof z.core.$ZodUnknown ||
+      catchall instanceof z.core.$ZodAny
+    ) {
+      fail(
+        'has an object that passes unknown keys through (z.looseObject(), .loose(), .passthrough()), so Lattice cannot cut a field it does not declare; declare a plain z.object()',
+      );
+    }
+    return visit(catchall) ?? 'keep';
+  };
+
+  /**
+   * The branches of a union or an intersection as one plan. The value may
+   * match any branch, so an object keeps a key any branch declares, and
+   * every branch's marks apply. A key is only ever removed, so this can
+   * over-mask a same-named key of another branch, never under-mask.
+   */
+  const merge = (branches: readonly MaskPlan[]): MaskPlan | undefined => {
+    const unique = [...new Set(branches)];
+    if (unique.length <= 1) return unique[0];
+    const key = unique
+      .map((plan) => {
+        const id = ids.get(plan) ?? ids.size;
+        ids.set(plan, id);
+        return id;
+      })
+      .sort((a, b) => a - b)
+      .join(',');
+    if (merges.has(key)) return merges.get(key);
+    const objects = unique.flatMap((plan) => plan.object ?? []);
+    const lists = unique.flatMap((plan) => plan.list ?? []);
+    const object = objects.length <= 1 ? objects[0] : mergeObjects(objects);
+    const list = lists.length <= 1 ? lists[0] : mergeLists(lists);
+    const merged =
+      object === undefined && list === undefined
+        ? undefined
+        : {
+            ...(object === undefined ? {} : { object }),
+            ...(list === undefined ? {} : { list }),
+          };
+    merges.set(key, merged);
+    return merged;
+  };
+
+  /** Rules for a value from several branches: cut only if all cut it. */
+  const mergeRules = (
+    rules: readonly (MaskPlan | 'keep' | 'cut')[],
+  ): MaskPlan | 'keep' | 'cut' =>
+    rules.every((rule) => rule === 'cut')
+      ? 'cut'
+      : (merge(
+          rules.flatMap((rule) => (typeof rule === 'object' ? [rule] : [])),
+        ) ?? 'keep');
+
+  const mergeObjects = (objects: readonly ObjectPlan[]): ObjectPlan => {
+    const keys = new Map<string, KeyPlan>();
+    const names = new Set(objects.flatMap((object) => [...object.keys.keys()]));
+    for (const name of names) {
+      const masked: Masked[] = [];
+      const children: MaskPlan[] = [];
+      for (const { keys: own, extra } of objects) {
+        const entry = own.get(name);
+        // A branch that does not declare the key holds it as an extra.
+        if (entry === undefined) {
+          if (typeof extra === 'object') children.push(extra);
+          continue;
+        }
+        masked.push(...entry.masked);
+        if (entry.child !== undefined) children.push(entry.child);
+      }
+      const child = merge(children);
+      keys.set(name, { masked, ...(child === undefined ? {} : { child }) });
+    }
+    return { keys, extra: mergeRules(objects.map(({ extra }) => extra)) };
+  };
+
+  const mergeLists = (lists: readonly ListPlan[]): ListPlan => {
+    const length = Math.max(...lists.map(({ items }) => items.length));
+    const at = (index: number) =>
+      merge(
+        lists.flatMap(({ items, rest }) => {
+          const rule = index < items.length ? items[index] : rest;
+          return typeof rule === 'object' ? [rule] : [];
+        }),
+      );
+    return {
+      items: Array.from({ length }, (_, index) => at(index)),
+      rest: mergeRules(lists.map(({ rest }) => rest)),
+    };
+  };
+
   return visit(schema);
 }
 
 /**
- * The masked field an object property holds, seen through its wrappers, and
- * whether the property may be absent. Undefined for an unmasked property.
+ * The masked field an object property holds, seen through its wrappers:
+ * its mark, the marked schema, and whether the property may be absent.
+ * Undefined for an unmasked property.
  */
 function maskedField(
   field: z.core.$ZodType,
-): { masked: Masked; optional: boolean } | undefined {
+): { masked: Masked; node: z.core.$ZodType; optional: boolean } | undefined {
   let current: z.core.$ZodType | undefined = field;
   let optional = false;
   while (current !== undefined) {
     if (current instanceof z.core.$ZodOptional) optional = true;
     const mark = markOf(current);
-    if (mark !== undefined) return { masked: mark, optional };
+    if (mark !== undefined) return { masked: mark, node: current, optional };
     current = innerOf(current);
   }
   return undefined;
@@ -171,26 +335,20 @@ function maskedField(
 /** The collections a plan masks fields of. */
 export function maskedCollections(plan: MaskPlan): Set<string> {
   const slugs = new Set<string>();
-  const visit = (node: MaskPlan): void => {
-    switch (node.kind) {
-      case 'object':
-        for (const { masked, child } of node.keys.values()) {
-          if (masked !== undefined) slugs.add(masked.collection);
-          if (child !== undefined) visit(child);
-        }
-        return;
-      case 'array':
-        visit(node.item);
-        return;
-      case 'record':
-        visit(node.value);
-        return;
-      case 'tuple':
-        for (const item of node.items) if (item !== undefined) visit(item);
-        if (node.rest !== undefined) visit(node.rest);
-        return;
-      case 'each':
-        for (const plan of node.plans) visit(plan);
+  const seen = new Set<MaskPlan>();
+  const visit = (node: MaskPlan | 'keep' | 'cut' | undefined): void => {
+    if (typeof node !== 'object' || seen.has(node)) return;
+    seen.add(node);
+    if (node.object !== undefined) {
+      for (const { masked, child } of node.object.keys.values()) {
+        for (const mark of masked) slugs.add(mark.collection);
+        visit(child);
+      }
+      visit(node.object.extra);
+    }
+    if (node.list !== undefined) {
+      for (const item of node.list.items) visit(item);
+      visit(node.list.rest);
     }
   };
   visit(plan);
@@ -201,60 +359,69 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function isPlain(value: object): boolean {
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
 /**
- * `value` with each field `withheld` says to remove taken out, where `plan`
- * puts one. It copies what it changes, so a document the use case still
- * holds is not changed.
+ * `value` cut to what `plan` declares, with each field `withheld` says to
+ * remove taken out. It copies only what it changes, so a document the use
+ * case still holds is not changed.
  */
 export function applyMask(
   plan: MaskPlan,
   value: unknown,
   withheld: (masked: Masked) => boolean,
 ): unknown {
-  switch (plan.kind) {
-    case 'object': {
-      if (!isRecord(value)) return value;
-      let out: Record<string, unknown> | undefined;
-      for (const [key, { masked, child }] of plan.keys) {
-        if (!Object.hasOwn(value, key)) continue;
-        out ??= { ...value };
-        if (masked !== undefined && withheld(masked)) {
-          delete out[key];
-        } else if (child !== undefined) {
-          out[key] = applyMask(child, value[key], withheld);
-        }
+  const apply = (rule: MaskPlan | 'keep' | undefined, item: unknown) =>
+    rule === undefined || rule === 'keep'
+      ? item
+      : applyMask(rule, item, withheld);
+  if (Array.isArray(value)) {
+    const { list } = plan;
+    if (list === undefined) return value;
+    const out: unknown[] = [];
+    let changed = false;
+    for (let index = 0; index < value.length; index++) {
+      const rule = index < list.items.length ? list.items[index] : list.rest;
+      if (rule === 'cut') {
+        changed = true;
+        break;
       }
-      return out ?? value;
+      const item: unknown = value[index];
+      const next = apply(rule, item);
+      if (next !== item) changed = true;
+      out.push(next);
     }
-    case 'array':
-      return Array.isArray(value)
-        ? value.map((item) => applyMask(plan.item, item, withheld))
-        : value;
-    case 'record':
-      return isRecord(value)
-        ? Object.fromEntries(
-            Object.entries(value).map(([key, item]) => [
-              key,
-              applyMask(plan.value, item, withheld),
-            ]),
-          )
-        : value;
-    case 'tuple':
-      return Array.isArray(value)
-        ? value.map((item, index) => {
-            const itemPlan =
-              index < plan.items.length ? plan.items[index] : plan.rest;
-            return itemPlan === undefined
-              ? item
-              : applyMask(itemPlan, item, withheld);
-          })
-        : value;
-    case 'each':
-      return plan.plans.reduce(
-        (current, branch) => applyMask(branch, current, withheld),
-        value,
-      );
+    return changed ? out : value;
   }
+  const { object } = plan;
+  // A date in a union with an object holds no field to cut.
+  if (object === undefined || !isRecord(value) || value instanceof Date) {
+    return value;
+  }
+  // An object with a prototype, such as a class with `toJSON()`, is rebuilt
+  // from its own keys, so nothing it serializes passes the cut.
+  let changed = !isPlain(value);
+  const kept: [string, unknown][] = [];
+  for (const [key, item] of Object.entries(value)) {
+    const known = object.keys.get(key);
+    const rule =
+      known === undefined
+        ? object.extra
+        : known.masked.some((mark) => withheld(mark))
+          ? 'cut'
+          : known.child;
+    if (rule === 'cut') {
+      changed = true;
+      continue;
+    }
+    const next = apply(rule, item);
+    if (next !== item) changed = true;
+    kept.push([key, next]);
+  }
+  return changed ? Object.fromEntries(kept) : value;
 }
 
 /**
@@ -270,6 +437,7 @@ export async function refuseWithheld(
   collection: {
     readonly slug: string;
     readonly maskable: readonly string[];
+    readonly hidden: readonly string[];
   },
   action: string,
   input: unknown,

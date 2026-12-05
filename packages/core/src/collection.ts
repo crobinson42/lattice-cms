@@ -156,26 +156,71 @@ function outputOf<Shape extends z.core.$ZodShape, Tenant extends string>(
 
 /**
  * The document a client receives: `Output`, with each maskable field
- * optional, since a caller's rules may withhold it. One mapped type over the
- * output's own shape, so the stored output's type is computed once. The same
- * type as `Output` when nothing is maskable.
+ * optional, since a caller's rules may withhold it, and each hidden field
+ * left out. One mapped type over the output's own shape, so the stored
+ * output's type is computed once. The same type as `Output` when nothing is
+ * maskable or hidden.
  */
 export type ClientOutput<
   Shape extends z.core.$ZodShape,
   Tenant extends string,
   M extends string,
-> = [M] extends [never]
+  H extends string = never,
+> = [M | H] extends [never]
   ? Output<Shape, Tenant>
-  : // Inline, not MaskShape: an app's declarations then name only what
-    // core exports (TS2883).
+  : // Inline: an app's declarations then name only what core exports
+    // (TS2883).
     z.ZodObject<
       {
-        [K in keyof Output<Shape, Tenant>['shape']]: K extends M
+        [K in keyof Output<Shape, Tenant>['shape'] as K extends H
+          ? never
+          : K]: K extends M
           ? z.ZodOptional<Output<Shape, Tenant>['shape'][K]>
           : Output<Shape, Tenant>['shape'][K];
       },
       z.core.$strip
     >;
+
+/**
+ * What a client's `where`, `sort` and countBy `field` are built from: the
+ * stored output without its hidden fields. The same type as `Output` when
+ * none is hidden.
+ */
+export type QueryOutput<
+  Shape extends z.core.$ZodShape,
+  Tenant extends string,
+  H extends string,
+> = [H] extends [never]
+  ? Output<Shape, Tenant>
+  : z.ZodObject<
+      {
+        [K in keyof Output<Shape, Tenant>['shape'] as K extends H
+          ? never
+          : K]: Output<Shape, Tenant>['shape'][K];
+      },
+      z.core.$strip
+    >;
+
+/** The query output of `output`: it without the `hidden` fields. */
+function queryOutputOf<
+  Shape extends z.core.$ZodShape,
+  Tenant extends string,
+  H extends string,
+>(
+  output: Output<Shape, Tenant>,
+  hidden: readonly H[],
+): QueryOutput<Shape, Tenant, H>;
+function queryOutputOf(
+  output: z.ZodObject,
+  hidden: readonly string[],
+): z.ZodObject {
+  if (hidden.length === 0) return output;
+  return z.object(
+    Object.fromEntries(
+      Object.entries(output.shape).filter(([name]) => !hidden.includes(name)),
+    ),
+  );
+}
 
 /**
  * A collection's two output schemas. Each maskable field is a marked clone,
@@ -187,26 +232,29 @@ function outputsOf<
   Shape extends z.core.$ZodShape,
   Tenant extends string,
   M extends string,
+  H extends string,
 >(
   slug: string,
   schema: Schema<Shape>,
   tenant: Tenant | undefined,
   maskable: readonly M[],
+  hidden: readonly H[],
 ): {
   readonly output: Output<Shape, Tenant>;
-  readonly clientOutput: ClientOutput<Shape, Tenant, M>;
+  readonly clientOutput: ClientOutput<Shape, Tenant, M, H>;
 };
 function outputsOf(
   slug: string,
   schema: z.ZodObject,
   tenant: string | undefined,
   maskable: readonly string[],
+  hidden: readonly string[],
 ): { readonly output: z.ZodObject; readonly clientOutput: z.ZodObject } {
-  if (maskable.length === 0) {
+  if (maskable.length === 0 && hidden.length === 0) {
     const output = outputOf(schema.shape, tenant);
     return { output, clientOutput: output };
   }
-  const { stored, client } = maskShapes(slug, schema.shape, maskable);
+  const { stored, client } = maskShapes(slug, schema.shape, maskable, hidden);
   return {
     output: outputOf({ ...schema.shape, ...stored }, tenant),
     clientOutput: outputOf({ ...schema.shape, ...client }, tenant),
@@ -251,7 +299,8 @@ function clientInputOf(
 
 /**
  * The input and output schema of each generated operation, from the
- * collection's client input and its output. The output has the tenant field
+ * collection's client input, its output, and the output a client queries
+ * by, which leaves out hidden fields. The output has the tenant field
  * and the server fields; create and update input never do, so a client
  * cannot set or change them.
  */
@@ -259,23 +308,24 @@ export function operations<
   Shape extends z.core.$ZodShape,
   Tenant extends string = never,
   Input extends z.core.$ZodShape = Shape,
->(schema: Schema<Input>, output: Output<Shape, Tenant>) {
+  Query extends z.ZodObject = Output<Shape, Tenant>,
+>(schema: Schema<Input>, output: Output<Shape, Tenant>, query: Query) {
   const id = z.object({ id: z.string() });
   return {
     find: {
       input: z.object({
-        where: whereSchema(output).optional(),
-        sort: sortSchema(output),
+        where: whereSchema(query).optional(),
+        sort: sortSchema(query),
         limit: z.number().int().min(1).max(maxLimit).default(defaultLimit),
         after: z.string().optional(),
       }),
       output: z.object({ docs: z.array(output), next: z.string().nullable() }),
     },
     count: {
-      input: z.object({ where: whereSchema(output).optional() }),
+      input: z.object({ where: whereSchema(query).optional() }),
       output: z.object({ count: z.number().int().nonnegative() }),
     },
-    countBy: countBySchemas(output),
+    countBy: countBySchemas(query),
     get: { input: id, output },
     create: { input: schema, output },
     update: {
@@ -293,7 +343,8 @@ export type Operations<
   Shape extends z.core.$ZodShape,
   Tenant extends string = never,
   Input extends z.core.$ZodShape = Shape,
-> = ReturnType<typeof operations<Shape, Tenant, Input>>;
+  Query extends z.ZodObject = Output<Shape, Tenant>,
+> = ReturnType<typeof operations<Shape, Tenant, Input, Query>>;
 
 /**
  * The event classes of a collection, one per write. A payload's `doc` is the
@@ -471,6 +522,7 @@ export interface Collection<
   Relations extends AnyRelations = Record<never, never>,
   Maskable extends string = never,
   Server extends string = never,
+  Hidden extends string = never,
 > {
   readonly slug: Slug;
   /**
@@ -490,11 +542,18 @@ export interface Collection<
   readonly maskable: readonly Maskable[];
   /**
    * The document a client receives: `output`, with each maskable field
-   * optional. A method that returns this collection's documents declares it
-   * as its output.
+   * optional and each hidden field left out. A method that returns this
+   * collection's documents declares it as its output.
    */
-  readonly clientOutput: ClientOutput<Shape, Tenant, Maskable>;
-  /** The fields only the server writes. */
+  readonly clientOutput: ClientOutput<Shape, Tenant, Maskable, Hidden>;
+  /**
+   * What a client's `where`, `sort` and countBy `field` name: `output`
+   * without its hidden fields.
+   */
+  readonly queryOutput: QueryOutput<Shape, Tenant, Hidden>;
+  /** The fields no client reads or writes. Each is also a server field. */
+  readonly hidden: readonly Hidden[];
+  /** The fields only the server writes, hidden ones included. */
   readonly serverFields: readonly Server[];
   /** What a client sends to create: the schema without `serverFields`. */
   readonly clientInput: ClientInput<Shape, Server>;
@@ -518,7 +577,7 @@ export interface Collection<
   /** The same collection with these hooks. A later call replaces a hook it names. */
   hooks(
     hooks: Hooks<Shape, Tenant, Server>,
-  ): Collection<Slug, Shape, Tenant, Relations, Maskable, Server>;
+  ): Collection<Slug, Shape, Tenant, Relations, Maskable, Server, Hidden>;
 }
 
 /**
@@ -644,14 +703,18 @@ export type AnyCollection = Omit<
   | 'tenant'
   | 'relations'
   | 'maskable'
+  | 'hidden'
   | 'clientOutput'
+  | 'queryOutput'
   | 'serverFields'
   | 'clientInput'
 > & {
   readonly tenant: string | undefined;
   readonly relations: AnyRelations;
   readonly maskable: readonly string[];
+  readonly hidden: readonly string[];
   readonly clientOutput: Collection<string, z.core.$ZodShape>['output'];
+  readonly queryOutput: Collection<string, z.core.$ZodShape>['output'];
   readonly serverFields: readonly string[];
   readonly clientInput: Schema<z.core.$ZodShape>;
   readonly events: Readonly<
@@ -908,6 +971,7 @@ export function collection<
   const R extends Readonly<Record<string, AnyMany>> = Record<never, never>,
   const M extends keyof Shape & string = never,
   const S extends keyof Shape & string = never,
+  const H extends keyof Shape & string = never,
 >(
   slug: Slug,
   options: {
@@ -947,6 +1011,14 @@ export function collection<
      */
     readonly serverFields?: readonly S[];
     /**
+     * Schema fields no client reads or writes, such as `['blockedOrgIds']`:
+     * trusted code and access functions use them. They are left out of what
+     * a client receives, its `where`, `sort` and countBy, and its create and
+     * update input. Each is a server field too. Not a ref, and not also
+     * maskable or a server field.
+     */
+    readonly hidden?: readonly H[];
+    /**
      * How the collection reads mid-sentence, such as `{ singular: 'person',
      * plural: 'people' }`. Generated summaries and the admin use it. Without
      * it, the label comes from the slug: `deal_stages` reads "deal stage"
@@ -957,7 +1029,7 @@ export function collection<
     RefCheck<Shape> &
     TenantCheck<Shape, Tenant> &
     RelationCheck<Slug, Shape, Tenant, R>,
-): Collection<Slug, Shape, Tenant, RelationsOf<Slug, Tenant, R>, M, S> {
+): Collection<Slug, Shape, Tenant, RelationsOf<Slug, Tenant, R>, M, S | H, H> {
   for (const [name, field] of Object.entries(options.schema.shape)) {
     if (reservedFields.some((reserved) => reserved === name)) {
       throw new Error(`Lattice: "${name}" is a reserved field name`);
@@ -1006,7 +1078,12 @@ export function collection<
   );
   const maskable: readonly M[] = options.maskable ?? [];
   const serverFields: readonly S[] = options.serverFields ?? [];
-  const lists: Record<string, readonly string[]> = { maskable, serverFields };
+  const hidden: readonly H[] = options.hidden ?? [];
+  const lists: Record<string, readonly string[]> = {
+    maskable,
+    serverFields,
+    hidden,
+  };
   for (const [option, fields] of Object.entries(lists)) {
     for (const [index, field] of fields.entries()) {
       if (!names.includes(field) || fields.indexOf(field) !== index) {
@@ -1016,7 +1093,15 @@ export function collection<
       }
     }
   }
-  return define<Slug, Shape, Tenant, RelationsOf<Slug, Tenant, R>, M, S>(
+  // A hidden field has no read rule, and is a server field already.
+  const listed: readonly string[] = [...maskable, ...serverFields];
+  const both = hidden.find((field) => listed.includes(field));
+  if (both !== undefined) {
+    throw new Error(
+      `Lattice: ${slug}.${both} is hidden, so it cannot also be maskable or a server field`,
+    );
+  }
+  return define<Slug, Shape, Tenant, RelationsOf<Slug, Tenant, R>, M, S, H>(
     slug,
     options.schema,
     tenant,
@@ -1025,6 +1110,7 @@ export function collection<
     options.label ?? labelOf(slug),
     maskable,
     serverFields,
+    hidden,
   );
 }
 
@@ -1075,6 +1161,7 @@ function define<
   Relations extends AnyRelations,
   M extends string = never,
   S extends string = never,
+  H extends string = never,
 >(
   slug: Slug,
   schema: Schema<Shape>,
@@ -1083,14 +1170,17 @@ function define<
   relations: Relations,
   label: Label,
   maskable: readonly M[] = [],
-  serverFields: readonly S[] = [],
-): Collection<Slug, Shape, Tenant, Relations, M, S> {
-  const { output, clientOutput } = outputsOf<Shape, Tenant, M>(
+  declaredServerFields: readonly S[] = [],
+  hidden: readonly H[] = [],
+): Collection<Slug, Shape, Tenant, Relations, M, S | H, H> {
+  const { output, clientOutput } = outputsOf<Shape, Tenant, M, H>(
     slug,
     schema,
     tenant,
     maskable,
+    hidden,
   );
+  const serverFields: readonly (S | H)[] = [...declaredServerFields, ...hidden];
   const fields = Object.keys(output.shape);
   for (const index of declaredIndexes) {
     const keys = Object.keys(index.fields);
@@ -1134,6 +1224,15 @@ function define<
       );
     }
   }
+  // A populated ref would show the target of a field no client may read.
+  const hiddenRef = refs.find((ref) =>
+    hidden.some((field) => field === ref.field),
+  );
+  if (hiddenRef !== undefined) {
+    throw new Error(
+      `Lattice: ${slug}.${hiddenRef.field} is a ref; it cannot be hidden`,
+    );
+  }
   // restrict, cascade and nullify look children up by their ref field,
   // within the tenant: each ref gets an index, unless a declared one starts
   // with the same keys, which serves the lookup as well.
@@ -1154,7 +1253,7 @@ function define<
       ? [{ fields: { ...lookup.fields, id: 1 } }]
       : [lookup];
   });
-  return declared<Slug, Shape, Tenant, Relations, M, S>(
+  return declared<Slug, Shape, Tenant, Relations, M, S | H, H>(
     slug,
     label,
     schema,
@@ -1165,7 +1264,9 @@ function define<
     {
       output,
       clientOutput,
+      queryOutput: queryOutputOf<Shape, Tenant, H>(output, hidden),
       maskable,
+      hidden,
       serverFields,
       clientInput: clientInputOf(schema, serverFields),
     },
@@ -1245,7 +1346,7 @@ function relationOf(
     {},
     labelOf(relation.through),
   );
-  const ops = operations(through.schema, through.output);
+  const ops = operations(through.schema, through.output, through.queryOutput);
   return {
     target: relation.target,
     onDelete: relation.onDelete ?? 'restrict',
@@ -1295,6 +1396,7 @@ function declared<
   Relations extends AnyRelations,
   M extends string,
   S extends string,
+  H extends string,
 >(
   slug: Slug,
   label: Label,
@@ -1305,14 +1407,16 @@ function declared<
   relations: Relations,
   schemas: {
     readonly output: Operations<Shape, Tenant>['get']['output'];
-    readonly clientOutput: ClientOutput<Shape, Tenant, M>;
+    readonly clientOutput: ClientOutput<Shape, Tenant, M, H>;
+    readonly queryOutput: QueryOutput<Shape, Tenant, H>;
     readonly maskable: readonly M[];
+    readonly hidden: readonly H[];
     readonly serverFields: readonly S[];
     readonly clientInput: ClientInput<Shape, S>;
   },
   events: Events<Slug, Shape, Tenant>,
   hooks: Hooks<Shape, Tenant, S>,
-): Collection<Slug, Shape, Tenant, Relations, M, S> {
+): Collection<Slug, Shape, Tenant, Relations, M, S, H> {
   return {
     slug,
     label,
@@ -1325,7 +1429,7 @@ function declared<
     events,
     ...hooks,
     hooks: (next) =>
-      declared<Slug, Shape, Tenant, Relations, M, S>(
+      declared<Slug, Shape, Tenant, Relations, M, S, H>(
         slug,
         label,
         schema,

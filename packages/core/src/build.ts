@@ -216,7 +216,8 @@ type Entries = Record<string, Entry>;
 type Ops<Col extends AnyCollection> = Operations<
   Col['schema']['shape'],
   TenantField<Col>,
-  Col['clientInput']['shape']
+  Col['clientInput']['shape'],
+  Col['queryOutput']
 >;
 
 /**
@@ -1510,7 +1511,11 @@ export class Framework<
     const slices = this.entries.flatMap((entry) => {
       if (!hasSlice(entry)) return [];
       const { collection, overrides } = entry;
-      const ops = operations(collection.clientInput, collection.output);
+      const ops = operations(
+        collection.clientInput,
+        collection.output,
+        collection.queryOutput,
+      );
       const operationsOf = entry.operations.map((action) => {
         // A read takes `populate`: one schema, for its input and its body.
         const populate = populateInput(
@@ -1718,10 +1723,12 @@ export class Framework<
     // router as a procedure. The root router places each procedure at its
     // path and checks the tree against the whole contract.
     const contract: RuntimeContract = this.contract;
-    // Masking reads each output schema once, here. With no maskable field
-    // in the app, nothing can be masked, so no schema needs reading.
+    // Masking reads each output schema once, here. With no maskable or
+    // hidden field in the app, nothing can be masked, so no schema needs
+    // reading.
     const masking = this.entries.some(
-      ({ collection }) => collection.maskable.length > 0,
+      ({ collection }) =>
+        collection.maskable.length > 0 || collection.hidden.length > 0,
     );
     const maskOf = (
       path: readonly string[],
@@ -1893,7 +1900,11 @@ function contractOf(
     if (!hasSlice(entry)) continue;
     const { collection, operations: listed, methods, overrides } = entry;
     const slice: Record<string, RuntimeProcedure | RuntimeRelation> = {};
-    const ops = operations(collection.clientInput, collection.output);
+    const ops = operations(
+      collection.clientInput,
+      collection.output,
+      collection.queryOutput,
+    );
     const doc = collection.clientOutput;
     const { slug, label } = collection;
     for (const action of listed) {
