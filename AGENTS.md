@@ -34,9 +34,9 @@ Apps depend on published releases, but breaking changes are still allowed ([0039
 
 From core's and store-mongo's 1.0.0, [0058](docs/decisions/0058-after-1-0-lattice-follows-semver.md) governs them: a breaking change is no longer a minor. The rest of the section above still holds: the fix is the refactor, and no shim ships to avoid a major. The cli and the admin stay on 0.x. What is public is each README's "Stability" section.
 
-- A breaking change to anything "Stability" lists is a major. Do not write it in a minor. Open an issue with its migration note; it waits for the next planned major.
-- Deprecating within a major is allowed when the old API only calls the new one and keeps no logic of its own. This is the one exception to "no second code path". List it under the README's "Deprecations", with the major that removes it.
-- Dropping a TypeScript version that has aged out of the two-year window, or a Node line after its end of life, is a minor whose changeset starts with **Breaking**.
+- A breaking change to anything "Stability" lists is a major, with one exception, below. Do not write it in a minor. Open an issue with its migration note; it waits for the next planned major.
+- Deprecating within a major is allowed when the old API only calls the new one and keeps no logic of its own. This is the one exception to "no second code path", and it is not a shim, which avoids a major. List it under the README's "Deprecations", with the major that removes it.
+- The exception: dropping a TypeScript version that has left its window, or a Node line after its end of life, is a minor whose changeset starts with **Breaking** (0058 states the windows).
 - A new error code is a minor.
 
 ## Ask before you build
