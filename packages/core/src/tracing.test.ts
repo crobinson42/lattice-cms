@@ -7,8 +7,9 @@ import {
   type ReadableSpan,
   SimpleSpanProcessor,
 } from '@opentelemetry/sdk-trace-base';
+import { PFError } from '@ts-pf/protocol';
 import { createLocalClient } from '@ts-pf/server';
-import type { UseCase } from 'hexok';
+import { Errors, type UseCase } from 'hexok';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
@@ -387,6 +388,68 @@ describe('spans', () => {
         'error.type': 'Error',
       });
       expect(span(name).events).toEqual([]);
+    }
+  });
+
+  it('record a member of a catalog the family does not list as an error, even when the map sends it', async () => {
+    // A library's catalog, as MongoStore's lifecycle errors, and the app's
+    // own, which its family lists. The map sends both to clients.
+    class LifecycleError extends Errors('lifecycle', {
+      NotStarted: { message: 'Start the store first' },
+    }) {}
+    class QuotaError extends Errors('quota', {
+      Reached: { message: 'Quota reached' },
+    }) {}
+    class ThrowingStore extends MemoryStore {
+      throws: unknown;
+      override async find(): Promise<never> {
+        throw this.throws;
+      }
+    }
+    const store = new ThrowingStore();
+    const { app } = framework({
+      family: family({
+        actor: z.object({ userId: z.string() }),
+        actorId: (actor) => actor.userId,
+        refusals: [QuotaError],
+      }),
+      errors: {
+        declared: { Reached: { status: 429 }, NotStarted: { status: 503 } },
+        map: (error) =>
+          QuotaError.is(error) || LifecycleError.is(error)
+            ? new PFError({
+                code: error.code,
+                message: error.message,
+                status: error.code === 'Reached' ? 429 : 503,
+              })
+            : error,
+      },
+    })
+      .collection(Companies, { access: { read: () => true } })
+      .build({ store, events: { publish: async (_event: object) => {} } });
+    const client = createLocalClient(app, {
+      context: { actor: { userId: 'u1' }, logger: new NoopLogger() },
+    });
+
+    store.throws = QuotaError.Reached();
+    expect(await codeOf(client.companies.find({}))).toBe('Reached');
+    for (const name of ['companies/find', 'companies.find']) {
+      expect(span(name).attributes).toMatchObject({
+        'lattice.outcome': 'refused',
+        'lattice.code': 'Reached',
+      });
+      expect(span(name).status.code).toBe(SpanStatusCode.UNSET);
+    }
+
+    exporter.reset();
+    store.throws = LifecycleError.NotStarted();
+    expect(await codeOf(client.companies.find({}))).toBe('NotStarted');
+    for (const name of ['companies/find', 'companies.find']) {
+      expect(span(name).attributes).toMatchObject({
+        'lattice.outcome': 'failed',
+        'error.type': 'lifecycle.NotStarted',
+      });
+      expect(span(name).status.code).toBe(SpanStatusCode.ERROR);
     }
   });
 

@@ -107,13 +107,17 @@ function isCodedValidation(error: unknown): error is CodedError<'VALIDATION'> {
   return error instanceof CodedError && error.code === 'VALIDATION';
 }
 
+/** A hexok `Errors` catalog, such as `class DomainError extends Errors(…)`. */
+export type ErrorCatalog = {
+  readonly token: string;
+  is(error: unknown): boolean;
+};
+
 /**
- * An expected refusal, and the fields that describe it: a member of any
- * hexok `Errors` catalog, LatticeError included, or a hexok `CodedError`
- * VALIDATION. The caller can act on it, so it is not a failure. Whether a
- * client sees it is `toClientError`'s decision.
+ * The log fields of a hexok catalog member or a `CodedError` VALIDATION:
+ * its catalog and code. Undefined for any other value.
  */
-export function refusal(
+export function codeOf(
   error: unknown,
 ): { catalog?: unknown; code: unknown } | undefined {
   if (isCodedValidation(error)) return { code: error.code };
@@ -121,6 +125,34 @@ export function refusal(
   return {
     catalog: error[catalogBrand],
     code: 'code' in error ? error.code : undefined,
+  };
+}
+
+/**
+ * An expected refusal, and the fields that describe it: a LatticeError, a
+ * hexok `CodedError` VALIDATION, or a member of a catalog in `refusals`, the
+ * app's list. The caller can act on it, so it is not a failure. Any other
+ * error is a fault, a member of another catalog included: hexok has no mark
+ * for an expected error, and a library's catalog, such as a store's
+ * lifecycle errors, names app mistakes. Whether a client sees a refusal is
+ * `toClientError`'s decision.
+ */
+export function refusal(
+  error: unknown,
+  refusals: readonly ErrorCatalog[],
+): { catalog?: unknown; code: unknown } | undefined {
+  if (LatticeError.is(error)) {
+    return { catalog: LatticeError.token, code: error.code };
+  }
+  if (isCodedValidation(error)) return { code: error.code };
+  // The listed catalog's token, not the brand: `is` matches the class the
+  // app listed, which holds even where a second copy of hexok brands with
+  // its own symbol.
+  const listed = refusals.find((catalog) => catalog.is(error));
+  if (listed === undefined) return undefined;
+  return {
+    catalog: listed.token,
+    code: error instanceof Error && 'code' in error ? error.code : undefined,
   };
 }
 

@@ -29,14 +29,6 @@ const actorSchema = z.object({
   role: z.enum(['member', 'manager', 'viewer']),
 });
 
-const AppUseCase = family({
-  actor: actorSchema,
-  actorId: (actor) => actor.userId,
-  tenantOf: {
-    orgId: (actor) => actor.orgId,
-  },
-});
-
 type Actor = z.output<typeof actorSchema>;
 
 export const member: Actor = { userId: 'ann', orgId: 'o1', role: 'member' };
@@ -51,6 +43,15 @@ const domainErrors = {
 };
 
 class DomainError extends Errors('fixture', domainErrors) {}
+
+const AppUseCase = family({
+  actor: actorSchema,
+  actorId: (actor) => actor.userId,
+  tenantOf: {
+    orgId: (actor) => actor.orgId,
+  },
+  refusals: [DomainError],
+});
 
 const Companies = collection('companies', {
   schema: z.object({

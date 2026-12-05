@@ -3,10 +3,12 @@ import { Adapter } from 'hexok';
 import { z } from 'zod';
 import { familyContext } from '../access.js';
 import { Access, family } from '../index.js';
+import { DomainError } from './app-errors.js';
 
 export const AppUseCase = family({
   actor: z.object({ userId: z.string(), roles: z.array(z.string()) }),
   actorId: (actor) => actor.userId,
+  refusals: [DomainError],
 });
 
 export const actor = { userId: 'u1', roles: [] };

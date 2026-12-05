@@ -5,7 +5,9 @@ import { BSON, MongoError, MongoServerError } from 'mongodb';
 /**
  * A call at the wrong time in the store's lifecycle. The codes are
  * ioredis-lifecycle's, so an app matches every adapter's on `code`. Fix
- * the call order; do not retry.
+ * the call order; do not retry. It is a fault, not a refusal: Lattice
+ * treats only the catalogs an app lists in `family({ refusals })` as
+ * refusals.
  */
 export class MongoStoreError extends Errors('store-mongo', {
   NotStarted: {
@@ -31,8 +33,8 @@ export let originalOf: (error: unknown) => unknown;
 /**
  * A call that failed in the driver, without the driver's message, `cause` or
  * `errorResponse`: each can quote a stored document or a query, and an error
- * reaches logs and spans. It is not a member of a hexok catalog, because
- * Lattice logs those as refusals, not failures.
+ * reaches logs and spans. It is not a member of a hexok catalog: an app
+ * matches a catalog's codes, and this error carries the driver's.
  */
 export class MongoStoreCallError extends Error {
   static {

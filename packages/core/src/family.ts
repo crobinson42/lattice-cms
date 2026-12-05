@@ -5,7 +5,13 @@ import { type StandardSchemaV1, UseCase } from 'hexok';
 import { z } from 'zod';
 import { CallAccess } from './access.js';
 import type { AnyCollection } from './collection.js';
-import { invalid, LatticeError, parse, refusal } from './errors.js';
+import {
+  type ErrorCatalog,
+  invalid,
+  LatticeError,
+  parse,
+  refusal,
+} from './errors.js';
 import { refuseWithheld } from './mask.js';
 import { type Tenant, tenancy } from './tenancy.js';
 import { failed, tracer } from './tracing.js';
@@ -142,10 +148,11 @@ function logThrown(
   log: Logger,
   token: string,
   error: unknown,
+  refusals: readonly ErrorCatalog[],
   durationMs?: number,
 ): unknown {
   const timing = durationMs === undefined ? {} : { durationMs };
-  const refused = refusal(error);
+  const refused = refusal(error, refusals);
   if (refused !== undefined) {
     log.info(token, { outcome: 'refused', ...refused, ...timing });
   } else if (error instanceof Error) {
@@ -184,9 +191,18 @@ export function family<
   tenantOf?: Readonly<
     Record<TenantFields, (actor: StandardSchemaV1.InferOutput<A>) => Tenant>
   >;
+  /**
+   * The app's hexok `Errors` catalogs whose members are refusals: logged at
+   * info, with the span's status unset. LatticeError and a hexok
+   * VALIDATION always are. Any other error is a fault, logged at error, a
+   * member of an unlisted catalog included. List each catalog that
+   * `errors.map` sends to clients.
+   */
+  refusals?: readonly ErrorCatalog[];
 }): Family<StandardSchemaV1.InferOutput<A>, TenantFields> {
   const tenantOf: Family<StandardSchemaV1.InferOutput<A>>['tenantOf'] =
     options.tenantOf ?? {};
+  const refusals = options.refusals ?? [];
   const caller = (spec: FamilySpec, actor: StandardSchemaV1.InferOutput<A>) =>
     callerFields(
       { actorId: options.actorId, tenantOf },
@@ -204,7 +220,7 @@ export function family<
       // the caller's credentials, so they stay out of the error and the log.
       if (!CallAccess.parsed(ctx.access, ctx.actor)) {
         const log = callLogger(ctx.logger, spec, token, undefined);
-        throw logThrown(log, token, LatticeError.UNAUTHORIZED());
+        throw logThrown(log, token, LatticeError.UNAUTHORIZED(), refusals);
       }
     })
     .guard(({ ctx, spec, token, input }) => {
@@ -221,7 +237,7 @@ export function family<
           token,
           caller(spec, ctx.actor),
         );
-        throw logThrown(log, token, invalid(result.error.issues));
+        throw logThrown(log, token, invalid(result.error.issues), refusals);
       }
     })
     // Access, after the actor and the input are known good. Generated
@@ -248,7 +264,7 @@ export function family<
           token,
           caller(spec, ctx.actor),
         );
-        throw logThrown(log, token, error);
+        throw logThrown(log, token, error, refusals);
       }
     })
     // A where or a sort on a field the caller's rules withhold would reveal
@@ -270,7 +286,7 @@ export function family<
           token,
           caller(spec, ctx.actor),
         );
-        throw logThrown(log, token, error);
+        throw logThrown(log, token, error, refusals);
       }
     })
     .hooks({
@@ -297,10 +313,11 @@ export function family<
             callLogger(ctx.logger, spec, token, undefined),
             token,
             error,
+            refusals,
           );
         } else {
-          logThrown(state.log, token, error, since(state.started));
-          const refused = refusal(error);
+          logThrown(state.log, token, error, refusals, since(state.started));
+          const refused = refusal(error, refusals);
           if (refused === undefined) {
             failed(state.span, error);
           } else if (state.span.isRecording()) {

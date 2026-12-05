@@ -57,12 +57,12 @@ import {
 } from './crud.js';
 import { type EffectOf, generatedMeta, methodMeta } from './describe.js';
 import {
+  codeOf,
   type LatticeCode,
   type LatticeError,
   latticeClientError,
   latticeCodes,
   latticeErrors,
-  refusal,
   toClientError,
 } from './errors.js';
 import {
@@ -2101,7 +2101,8 @@ function isExecutable<Ctx>(
  *
  * - It traces the call: one span per procedure, active while the procedure
  *   runs, so the use case's span and the store's spans nest under it. Its
- *   outcome is what the client receives.
+ *   outcome is what the client receives, except that an error the family
+ *   logged as a fault fails here too.
  * - It replaces a thrown error with the one the client receives
  *   (`toClientError`).
  * - It logs each refusal no family logged, once, at info: a guard's, and
@@ -2139,7 +2140,13 @@ function clientCalls<Actor>(
       return output;
     } catch (error) {
       const sent = toClientError(error, map, tenants);
-      if (!isPFError(sent) || sent.code === 'INTERNAL') {
+      // The family's verdict stands: an error it logged as a fault fails
+      // here too, even when the map sends it to the client.
+      if (
+        !isPFError(sent) ||
+        sent.code === 'INTERNAL' ||
+        loggedByFamily(error) === 'failed'
+      ) {
         failed(span, error);
         throw sent;
       }
@@ -2150,6 +2157,9 @@ function clientCalls<Actor>(
           'lattice.code': sent.code,
         });
       }
+      // An error no family saw is judged by what the client receives:
+      // ts-pf's own input check, or an access rule that throws while the
+      // output is masked.
       if (loggedByFamily(error) === undefined) {
         const [collection, action] = path;
         // The guards may not have checked the actor yet.
@@ -2161,7 +2171,7 @@ function clientCalls<Actor>(
             ? callerFields(family, tenants.get(path[0] ?? ''), actor.value)
             : {}),
           outcome: 'refused',
-          ...(refusal(error) ?? { code: sent.code }),
+          ...(codeOf(error) ?? { code: sent.code }),
         });
       }
       throw sent;

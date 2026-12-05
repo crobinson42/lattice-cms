@@ -14,7 +14,12 @@ import {
 import { AppUseCase, allowAll, callContext } from './fixtures/context.js';
 import { MemoryEventPublisher } from './fixtures/events.js';
 import { Posts } from './fixtures/posts.js';
-import { type CollectionStore, framework, MemoryStore } from './index.js';
+import {
+  type CollectionStore,
+  family,
+  framework,
+  MemoryStore,
+} from './index.js';
 import type { StoredDoc } from './store.js';
 
 type Post = z.output<typeof Posts.output>;
@@ -526,6 +531,51 @@ describe('the onError build() returns', () => {
       },
       { level: 'error', message: 'Not for clients' },
     ]);
+  });
+
+  it('logs once at error a member of a catalog the family does not list, though the map sends it', async () => {
+    const Unlisting = family({
+      actor: z.object({ userId: z.string(), roles: z.array(z.string()) }),
+      actorId: (actor) => actor.userId,
+    });
+    class Lock extends Unlisting('posts.lock', {
+      collection: Posts,
+      input: z.object({ id: z.string() }),
+      output: Posts.output,
+      summary: 'Lock a post.',
+      effect: 'write',
+    }) {
+      async execute(): Promise<Post> {
+        throw DomainError.PostLocked({ id: 'p1' });
+      }
+    }
+    const { app, onError } = framework({
+      family: Unlisting,
+      errors: { declared: clientErrors, map: toRpcError },
+    })
+      .collection(Posts, {
+        access: { ...allowAll, lock: () => true },
+        methods: { lock: Lock },
+      })
+      .build({
+        store: new MemoryStore(),
+        events: new MemoryEventPublisher(),
+        methods: () => ({ posts: { lock: new Lock() } }),
+      });
+    const root = new MemoryLogger();
+
+    const error = await createLocalClient(app, { context: callContext(root) })
+      .posts.lock({ id: 'p1' })
+      .catch((e) => e);
+    onError(root)(error);
+
+    // The client still receives the declared code.
+    expect(toWireError(error).code).toBe('PostLocked');
+    expect(root.records).toHaveLength(1);
+    expect(root.records[0]).toMatchObject({
+      level: 'error',
+      fields: { action: 'lock', outcome: 'failed' },
+    });
   });
 
   it('does not log a refusal', async () => {

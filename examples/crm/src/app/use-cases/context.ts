@@ -2,6 +2,7 @@ import { family, tenancy } from '@latticecms/core';
 import type { UseCase } from 'hexok';
 import { z } from 'zod';
 import { role } from '../../domain/collections/memberships.js';
+import { DomainError } from '../../domain/errors/domain.js';
 
 /** A member acting in one organization, with its role there; the edge checked both. */
 const memberSchema = z.strictObject({
@@ -37,6 +38,8 @@ export const AppUseCase = family({
     organizationId: (actor) =>
       'support' in actor ? tenancy.bypass : actor.organizationId,
   },
+  // Its domain errors are refusals; any other error is logged as a failure.
+  refusals: [DomainError],
 });
 
 export type AppCtx = UseCase.Ctx<typeof AppUseCase>;

@@ -159,7 +159,7 @@ export class ArchiveDeal extends AppUseCase('deals.delete', {
 - Extend the app's family with the procedure's token, `<slug>.<action>`, and a `collection` static. Declare no `summary` or `effect`: an override keeps the generated ones.
 - Take repos on `deps` in the constructor. Annotate `execute` with the procedure's input and output types.
 - Get the scope with `ctx.access.scope(C, action)`, or `ctx.access.scope(C, 'create', data)` for create. The family has already checked access for the action. The override uses that action's access function.
-- Refuse as the generated operation does: `LatticeError.NOT_FOUND`, `CONFLICT` or `REFERENCED`. A domain refusal is a member of the app's own `Errors` catalog, declared in `framework({ errors })`.
+- Refuse as the generated operation does: `LatticeError.NOT_FOUND`, `CONFLICT` or `REFERENCED`. A domain refusal is a member of the app's own `Errors` catalog, declared in `framework({ errors })` and listed in `family({ refusals })`.
 - Publish your own events, with `events.publish` in `transaction`. Lattice publishes nothing for an override that writes through repos. Await each call in `work`: a repo call or a generated operation still running when it ends fails the transaction. Do not catch a generated operation's error and carry on: one that failed after it wrote ends the transaction anyway.
 
 Register both at composition, and build them from `generated` and the repos:

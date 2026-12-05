@@ -57,7 +57,7 @@ export class CloseDeal extends AppUseCase('deals.close', {
 - A rule on the row's state goes in the write's `if`, not in a check before it: two calls that read the row first could both pass. A row that fails `if` returns null, as a missing one does. Read it again to tell the two apart.
 - Writes to several rows that must agree, and the events they cause, go in `transaction(async ({ repos, events }) => …)`, from the methods factory. Use only what `work` receives, and await each call. `work` may run more than once, so it has no other side effects.
 
-- A domain refusal, such as `AlreadyClosed`, is a member of the app's `Errors` catalog. The app declares it in `framework({ errors: { declared, map } })`, so a client narrows on its code and data.
+- A domain refusal, such as `AlreadyClosed`, is a member of the app's `Errors` catalog. The app declares it in `framework({ errors: { declared, map } })`, so a client narrows on its code and data, and lists the catalog in `family({ refusals })`, so it is logged as a refusal, not a failure.
 - A method publishes its own events: a hexok `Event` the app adds to its catalog, with the tenant in its payload. Publish it with the transaction's `events`. An outbox then stores it with the write, and a publisher publishes it after the commit. The use case names it as the third type of `Transaction`.
 
 ```ts

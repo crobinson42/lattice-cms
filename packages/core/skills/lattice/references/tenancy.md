@@ -14,6 +14,8 @@ export const AppUseCase = family({
     organizationId: (actor) =>
       'support' in actor ? tenancy.bypass : actor.organizationId,
   },
+  // Its domain errors are refusals; any other error is logged as a failure.
+  refusals: [DomainError],
 });
 ```
 
