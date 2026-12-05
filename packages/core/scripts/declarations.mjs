@@ -13,8 +13,10 @@
 // (`Framework`, `Contract`, `Built`, `UseCases`), so app.d.ts grows with the
 // entries map once per export, not with every procedure. It was 1,246 KB before
 // those types were named, and 101 KB after. The catalog's events.d.ts is
-// reported, not bounded: hexok's EventCatalog type repeats its events map,
-// and the app's own Event() classes print in full.
+// reported, not bounded: hexok's EventCatalog type repeats its events map.
+// Each event prints by name (hexok's EventClass, core's CollectionEvent); a
+// collection event's type arguments print the collection's shape, about 1 KB
+// per event here. It was 466 KB on hexok 2.2, and 57 KB on 2.3.
 //
 // It needs core built (npm run build, or type-check, which builds first). It
 // writes the app to .declarations/ beside this script's package, and removes

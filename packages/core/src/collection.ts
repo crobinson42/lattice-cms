@@ -1,4 +1,4 @@
-import { Event, type EventCatalog, type SchemaSource } from 'hexok';
+import { Event, type EventCatalog, type EventClass } from 'hexok';
 import { z } from 'zod';
 import { type Label, labelOf } from './describe.js';
 import { countBySchemas } from './group.js';
@@ -394,27 +394,16 @@ function changed<Shape extends z.core.$ZodShape, Tenant extends string>(
 }
 
 /**
- * The class hexok's `Event(token, schema)` returns, by name. hexok does not
- * name it, so a declaration file would spell out each event class in full,
- * twice per catalog, without this alias. If hexok names it, `ReturnType`
- * resolves to that name.
- */
-export type EventClassOf<
-  Token extends string,
-  S extends SchemaSource,
-> = ReturnType<typeof Event<Token, S>>;
-
-/**
  * The event class of one generated write of a collection: `created`,
- * `updated` (which adds `previous`) or `deleted`. A named type, so an app's
- * catalog declares each event by reference.
+ * `updated` (which adds `previous`) or `deleted`. A hexok `EventClass`, and
+ * a named type, so an app's catalog declares each event by reference.
  */
 export type CollectionEvent<
   Write extends 'created' | 'updated' | 'deleted',
   Slug extends string,
   Shape extends z.core.$ZodShape,
   Tenant extends string = never,
-> = EventClassOf<
+> = EventClass<
   `${Slug}.${Write}`,
   // Bracketed so a union of writes does not give one class per write.
   [Write] extends ['updated']

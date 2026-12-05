@@ -10,7 +10,7 @@ Status: before 1.0. Breaking changes are free until 1.0. The design and the reas
 npm install @latticecms/core hexok @ts-pf/contract @ts-pf/protocol @ts-pf/server @ts-pf/docs @ts-pf/mcp zod @hexok/logger @opentelemetry/api
 ```
 
-Everything after `@latticecms/core` is a peer dependency: `hexok` 2, the `@ts-pf/*` packages 1, `zod` 4, `@hexok/logger` 0.2 and `@opentelemetry/api` 1. The app installs them, so it and Lattice share one copy of each:
+Everything after `@latticecms/core` is a peer dependency: `hexok` 2.3.1 or later, the `@ts-pf/*` packages 1, `zod` 4, `@hexok/logger` 0.2 and `@opentelemetry/api` 1. The app installs them, so it and Lattice share one copy of each:
 
 - a `UseCase`, `Port` or `Errors` class the app imports is the same class Lattice built, so `instanceof` and hexok's checks hold;
 - the contract's types are ts-pf's own, so every ts-pf client, `@ts-pf/openapi` and `@ts-pf/mcp` read them;
@@ -2174,7 +2174,7 @@ it.each(storeCases.filter((c) => !c.needs?.includes('transactions')))('$name', (
 - `LatticeMeta` is the `lattice` key of each procedure's meta; see [MCP and OpenAPI](#mcp-and-openapi).
 - `ClientDoc<C>` is a collection's document as a client receives it, each maskable field optional and each hidden field left out.
 - `CreateInput<C>` is what create takes: the schema's input, so a defaulted field may be left out. `UpdateInput<C>` is what update takes: the `id`, and each field to change, with `null` on each field it clears. An override of create or update declares them as its input. Neither has the tenant field or a server field.
-- `Built`, `UseCases` and `Repos` are what `build()` returns, its `useCases` and its `repos`. `Contract` is the contract's type. `CollectionEvent<Write, Slug, Shape, Tenant>` is a collection's `created`, `updated` or `deleted` event class, and `EventClassOf<Token, Schema>` names the class hexok's `Event()` returns. An app does not write these: its declarations name them, so `export const contract = app.contract`, the built app, its use cases and a catalog of collection events emit with no annotation, at about one copy of the app's collections per export. A populating read in `useCases` has an `execute` generic in the `populate` list, typed with `ExpandResult` from `@ts-pf/contract`.
+- `Built`, `UseCases` and `Repos` are what `build()` returns, its `useCases` and its `repos`. `Contract` is the contract's type. `CollectionEvent<Write, Slug, Shape, Tenant>` is a collection's `created`, `updated` or `deleted` event class: a hexok `EventClass<Token, Schema>`, the type `Event()` returns. An app does not write these: its declarations name them, so `export const contract = app.contract`, the built app, its use cases and a catalog of collection events emit with no annotation, at about one copy of the app's collections per export. A populating read in `useCases` has an `execute` generic in the `populate` list, typed with `ExpandResult` from `@ts-pf/contract`.
 - `Ref<Slug, OnDelete>`, `Many<Target, Through, Fields, OnDelete>`, `RelationsOf` and `JoinShape` are the types of refs, relations and join collections. `OnDelete` and `ManyOnDelete` are their `onDelete` values. An app names them only when it exports its collections from a package with declarations.
 - `CallAccess` is the type of `ctx.access`. `AccessRequest<Actor>` is what `Access.check` receives.
 - `Scope` is what `ctx.access.scope()` and `tenancy.scope()` return.
