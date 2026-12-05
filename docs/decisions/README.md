@@ -63,6 +63,7 @@ Read the decision rules in [AGENTS.md](../../AGENTS.md#decisions) before you rel
 | [0062](0062-restrict-counts-every-row-inside-one-tenant-field.md) | `restrict` counts every row, inside one tenant field | default | An app needs a ref or many() between two tenant fields with its typing and population, or needs archived children to stop counting and cannot change its delete or its ref. |
 | [0063](0063-the-app-reruns-a-transaction-on-conflict.md) | The app reruns a transaction on CONFLICT | default | A second app writes the same rerun loop, or an app needs a rerun on something other than CONFLICT. |
 | [0064](0064-a-hidden-field-is-the-servers-alone.md) | A hidden field is the server's alone | default | An app needs a field that no client reads but clients write, or the JSON Schema entry of a hidden field gets in a client's way. |
+| [0065](0065-a-transport-parses-input-once.md) | A transport parses input once | default | hexok lets a guard hand execute a parsed value, and a transport can say it already parsed the input. |
 
 ## Proposed
 

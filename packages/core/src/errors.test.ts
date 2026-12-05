@@ -56,7 +56,7 @@ function setup(
   options: {
     store?: CollectionStore;
     logger?: Logger;
-    /** false turns ts-pf's own input check off, so Lattice's guard sees bad input. */
+    /** false turns ts-pf's own input check off, so the operation's body sees bad input. */
     checkInput?: boolean;
   } = {},
 ) {
@@ -246,7 +246,7 @@ describe('what a client receives', () => {
     expect(error.status).toBe(401);
   });
 
-  it('VALIDATION from ts-pf’s input check and from Lattice’s guard, as { path, message }[]', async () => {
+  it('VALIDATION from ts-pf’s input check and from the operation’s body, as { path, message }[]', async () => {
     const checked = setup().local;
     const unchecked = setup({ checkInput: false }).local;
     for (const local of [checked, unchecked]) {

@@ -2,16 +2,10 @@ import type { Logger } from '@hexok/logger';
 import { type Attributes, type Span, SpanKind } from '@opentelemetry/api';
 import type { McpEffect } from '@ts-pf/mcp/meta';
 import { type StandardSchemaV1, UseCase } from 'hexok';
-import { z } from 'zod';
+import type { z } from 'zod';
 import { CallAccess } from './access.js';
 import type { AnyCollection } from './collection.js';
-import {
-  type ErrorCatalog,
-  invalid,
-  LatticeError,
-  parse,
-  refusal,
-} from './errors.js';
+import { type ErrorCatalog, LatticeError, parse, refusal } from './errors.js';
 import { refuseWithheld } from './mask.js';
 import { type Tenant, tenancy } from './tenancy.js';
 import { failed, tracer } from './tracing.js';
@@ -172,9 +166,9 @@ function logThrown(
 
 /**
  * Builds the app's one use case family on hexok `UseCase.context`. Before
- * any member's `execute` runs, the actor must parse against `actor`, the
- * input against the member's `input` static, and `ctx.access` must allow
- * the member's action. Each call writes one line
+ * any member's `execute` runs, the actor must parse against `actor`, and
+ * `ctx.access` must allow the member's action. A transport parses the input
+ * (0065). Each call writes one line
  * through a child of `ctx.logger`: info when it returns or a guard or
  * `execute` refuses it, error when it throws anything else.
  */
@@ -231,24 +225,12 @@ export function family<
         throw logThrown(log, token, LatticeError.UNAUTHORIZED(), refusals);
       }
     })
-    .guard(({ ctx, spec, token, input }) => {
-      // hexok hands execute the caller's input, not the parsed value. So a
-      // method's input schema uses no defaults or transforms; a generated use
-      // case parses its own input inside execute to strip unknown keys and
-      // apply defaults.
-      if (spec.input === undefined) return;
-      const result = z.safeParse(spec.input, input);
-      if (!result.success) {
-        const log = callLogger(
-          ctx.logger,
-          spec,
-          token,
-          caller(spec, ctx.actor),
-        );
-        throw logThrown(log, token, invalid(result.error.issues), refusals);
-      }
-    })
-    // Access, after the actor and the input are known good. Generated
+    // No guard parses input (0065). A transport parses it once, before
+    // execute, and server code that calls execute passes its declared type.
+    // hexok hands execute the input it was called with, so a parse here
+    // could only check, and it would check an already-parsed value against
+    // the input schema: wrong for a transform.
+    // Access, after the actor is known good. Generated
     // operations, overrides and methods all pass here, so none can skip the
     // FORBIDDEN check. The answer stays on ctx.access for execute's scope.
     .guard(async ({ ctx, spec, token, input }) => {

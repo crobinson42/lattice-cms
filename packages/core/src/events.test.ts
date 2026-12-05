@@ -90,7 +90,7 @@ function setup(
     .collection(Posts, { access: allowAll })
     .collection(Comments, { access: allowAll })
     .build({ store, events });
-  // Without ts-pf's own input check, bad input reaches Lattice's guard.
+  // Without ts-pf's own input check, bad input reaches the operation's body.
   return createLocalClient(app, {
     context: callContext(logger),
     validation: { input: false },
