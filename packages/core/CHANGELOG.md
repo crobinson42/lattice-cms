@@ -1,5 +1,11 @@
 # @latticecms/core
 
+## 0.24.1
+
+### Patch Changes
+
+- [#85](https://github.com/crobinson42/lattice-cms/pull/85) [`fb9a54d`](https://github.com/crobinson42/lattice-cms/commit/fb9a54d56a4890236077780889ad2c2c791e82ed) Thanks [@crobinson42](https://github.com/crobinson42)! - The README no longer promises an `@hexok/authz` adapter. hexok's authz is shelved; `Access` is Lattice's own port, frozen at 1.0, and `build({ access })` takes any adapter of it.
+
 ## 0.24.0
 
 ### Minor Changes
