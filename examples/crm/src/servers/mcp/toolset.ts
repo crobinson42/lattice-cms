@@ -1,9 +1,9 @@
 import type { CallContext } from '@latticecms/core';
 import { all, createToolkit } from '@ts-pf/mcp';
-import type { Actor } from '../../app/use-cases/context.js';
+import type { ActorInput } from '../../app/use-cases/context.js';
 import { contract } from '../rpc/contract.js';
 
-const tk = createToolkit(contract).$context<CallContext<Actor>>();
+const tk = createToolkit(contract).$context<CallContext<ActorInput>>();
 
 /**
  * The API's procedures as MCP tools, each named by its path. Every one

@@ -715,7 +715,7 @@ export type Body<Ctx> = (
 
 /** The body of one generated operation. */
 export function operationBody<Actor>(
-  family: Family<Actor>,
+  family: Family<Actor, string, unknown>,
   store: CollectionStore,
   events: Delivery,
   collection: AnyCollection,
@@ -751,7 +751,7 @@ export function operationBody<Actor>(
  * app's family: its guards, logging and span around `body`.
  */
 export function generatedUseCase<Actor>(
-  family: Family<Actor>,
+  family: Family<Actor, string, unknown>,
   token: string,
   spec: {
     readonly collection: AnyCollection;
@@ -775,7 +775,7 @@ export function generatedUseCase<Actor>(
  * NOT_FOUND.
  */
 export function relationBody<Actor>(
-  family: Family<Actor>,
+  family: Family<Actor, string, unknown>,
   store: CollectionStore,
   events: Delivery,
   collection: AnyCollection,

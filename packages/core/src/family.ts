@@ -32,7 +32,8 @@ export type FamilySpec = {
 
 /**
  * What a caller gives each call: the edge's context function, a
- * `createLocalClient` context, or `build().context()`. The edge passes
+ * `createLocalClient` context, or `build().context()`. Its actor is the
+ * actor schema's input, which Lattice parses once per call. The edge passes
  * `rootLogger.child({ requestId })`; workers and tests pass their own.
  */
 export type CallContext<Actor> = {
@@ -41,8 +42,8 @@ export type CallContext<Actor> = {
 };
 
 /**
- * The per-call context of a Lattice family: the caller's, plus the call's
- * access, which Lattice adds (0023).
+ * The per-call context of a Lattice family: the caller's, with its actor
+ * parsed, plus the call's access, which Lattice adds (0023).
  */
 export type FamilyContext<Actor> = CallContext<Actor> & {
   readonly access: CallAccess;
@@ -52,13 +53,16 @@ export type FamilyContext<Actor> = CallContext<Actor> & {
  * A Lattice family: a hexok `UseCase.context` factory, its actor schema, the
  * id of an actor as log lines and the generated events carry it, and the
  * actor's tenant by tenant field. `TenantFields` is `tenantOf`'s keys, so a
- * collection whose tenant field has no entry is a compile error.
+ * collection whose tenant field has no entry is a compile error. `Actor` is
+ * the actor schema's output, which use cases see, and `ActorInput` its
+ * input, which a caller passes.
  */
 export type Family<
   Actor,
   TenantFields extends string = string,
+  ActorInput = Actor,
 > = UseCase.ContextFactory<FamilyContext<Actor>, FamilySpec> & {
-  readonly actor: StandardSchemaV1<unknown, Actor>;
+  readonly actor: StandardSchemaV1<ActorInput, Actor>;
   readonly actorId: (actor: Actor) => string;
   readonly tenantOf: Readonly<Record<string, (actor: Actor) => Tenant>>;
   /** Type-only. */
@@ -199,7 +203,11 @@ export function family<
    * `errors.map` sends to clients.
    */
   refusals?: readonly ErrorCatalog[];
-}): Family<StandardSchemaV1.InferOutput<A>, TenantFields> {
+}): Family<
+  StandardSchemaV1.InferOutput<A>,
+  TenantFields,
+  StandardSchemaV1.InferInput<A>
+> {
   const tenantOf: Family<StandardSchemaV1.InferOutput<A>>['tenantOf'] =
     options.tenantOf ?? {};
   const refusals = options.refusals ?? [];
@@ -218,7 +226,7 @@ export function family<
       // The call's context parsed the actor once (familyContext), so this
       // guard reads that parse rather than repeating it. The issues describe
       // the caller's credentials, so they stay out of the error and the log.
-      if (!CallAccess.parsed(ctx.access, ctx.actor)) {
+      if (!CallAccess.parsed(ctx)) {
         const log = callLogger(ctx.logger, spec, token, undefined);
         throw logThrown(log, token, LatticeError.UNAUTHORIZED(), refusals);
       }

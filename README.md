@@ -74,6 +74,9 @@ const actor = z.object({ userId: z.string(), organizationId: z.string() });
 
 export type Actor = z.output<typeof actor>;
 
+/** What a caller passes: the schema's input, which Lattice parses once per call. */
+export type ActorInput = z.input<typeof actor>;
+
 /** The app's one use case family: a member acting in one organization. */
 export const AppUseCase = family({
   actor,
@@ -219,7 +222,7 @@ import { serve } from 'srvx';
 import { staticMiddleware } from 'srvx/static';
 import { app } from './app.js';
 import type { AppEvents } from './events.js';
-import type { Actor } from './family.js';
+import type { ActorInput } from './family.js';
 
 const logger = new ConsoleLogger();
 const store = new MemoryStore();
@@ -252,7 +255,7 @@ async function userOf(request: Request): Promise<string | undefined> {
 }
 
 /** Every call's context: the user, a member of the organization it names. */
-async function context(request: Request): Promise<CallContext<Actor>> {
+async function context(request: Request): Promise<CallContext<ActorInput>> {
   const userId = await userOf(request);
   if (userId === undefined) {
     throw new PFError({ code: 'UNAUTHORIZED', status: 401, message: 'Sign in' });

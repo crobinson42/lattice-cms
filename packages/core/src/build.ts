@@ -1042,8 +1042,9 @@ export type Built<
   D extends ErrorMap,
   P extends EventsPort,
   Actor,
+  ActorInput = Actor,
 > = {
-  readonly app: ImplementedRouter<Contract<E, D>, CallContext<Actor>>;
+  readonly app: ImplementedRouter<Contract<E, D>, CallContext<ActorInput>>;
   readonly useCases: UseCases<E, FamilyContext<Actor>>;
   readonly repos: Repos<E>;
   /** Runs work on the repos, and its events, as one store transaction. */
@@ -1062,7 +1063,7 @@ export type Built<
    * the call's access. Access answers are kept on it, so make one per call
    * or per job.
    */
-  readonly context: (base: CallContext<Actor>) => FamilyContext<Actor>;
+  readonly context: (base: CallContext<ActorInput>) => FamilyContext<Actor>;
 };
 
 /** Any procedure of the contract, a populated read's expansion included. */
@@ -1155,11 +1156,12 @@ export class Framework<
   D extends ErrorMap,
   E extends Entries,
   TenantFields extends string = string,
+  ActorInput = Actor,
 > {
   #contract: CheckedContract<E, D> | undefined;
 
   constructor(
-    private readonly family: Family<Actor, TenantFields>,
+    private readonly family: Family<Actor, TenantFields, ActorInput>,
     private readonly errors: AppErrors<ErrorMap>,
     private readonly entries: readonly Entry[],
   ) {}
@@ -1217,7 +1219,8 @@ export class Framework<
         }
       > &
       JoinEntries<C>,
-    TenantFields
+    TenantFields,
+    ActorInput
   > {
     const { slug } = collection;
     const { tenant } = collection;
@@ -1409,7 +1412,8 @@ export class Framework<
           }
         > &
         JoinEntries<C>,
-      TenantFields
+      TenantFields,
+      ActorInput
     >(this.family, this.errors, [
       ...this.entries,
       {
@@ -1451,7 +1455,7 @@ export class Framework<
    */
   build<P extends EventsPort>(
     options: BuildOptions<E, P, Actor, FamilyContext<Actor>>,
-  ): Built<E, D, P, Actor>;
+  ): Built<E, D, P, Actor, ActorInput>;
   build(options: {
     readonly store: CollectionStore;
     readonly events: EventsPort;
@@ -1459,7 +1463,7 @@ export class Framework<
     readonly methods?: FactoryFn<Actor, RuntimeWiring>;
     readonly overrides?: FactoryFn<Actor, RuntimeOverrideWiring>;
   }): {
-    readonly app: ImplementedRouter<unknown, CallContext<Actor>>;
+    readonly app: ImplementedRouter<unknown, CallContext<ActorInput>>;
     readonly useCases: Readonly<
       Record<string, Readonly<Record<string, unknown>>>
     >;
@@ -1468,7 +1472,7 @@ export class Framework<
     readonly onError: typeof unexpectedErrors;
     readonly clientError: ClientError;
     readonly ensure: () => Promise<void>;
-    readonly context: (base: CallContext<Actor>) => FamilyContext<Actor>;
+    readonly context: (base: CallContext<ActorInput>) => FamilyContext<Actor>;
   } {
     checkSlugs(this.entries);
     const { store, events } = options;
@@ -1488,7 +1492,7 @@ export class Framework<
           this.entries.map((entry) => [entry.collection.slug, entry.fields]),
         ),
       );
-    const context = (base: CallContext<Actor>): FamilyContext<Actor> =>
+    const context = (base: CallContext<ActorInput>): FamilyContext<Actor> =>
       familyContext(access, base, this.family);
     const reposOf = (on: CollectionStore) =>
       Object.fromEntries(
@@ -1743,7 +1747,7 @@ export class Framework<
     };
     type Implemented = ImplementedProcedure<
       RuntimeProcedure,
-      CallContext<Actor>
+      CallContext<ActorInput>
     >;
     const tree: Record<
       string,
@@ -1754,7 +1758,8 @@ export class Framework<
       procedures: Readonly<Record<string, RuntimeProcedure>>,
       useCasesOf: Readonly<Record<string, Executable<Ctx>>> | undefined,
     ): Record<string, Implemented> => {
-      const impl = createImplementer(procedures).$context<CallContext<Actor>>();
+      const impl =
+        createImplementer(procedures).$context<CallContext<ActorInput>>();
       const node: Record<string, Implemented> = {};
       for (const [name, procedure] of Object.entries(procedures)) {
         const builder = impl[name];
@@ -1817,8 +1822,10 @@ export class Framework<
       return latticeClientError(error, tenants);
     }
     return {
-      app: rootRouter<CallContext<Actor>>(
-        createImplementer(contract).$context<CallContext<Actor>>().use(errors),
+      app: rootRouter<CallContext<ActorInput>>(
+        createImplementer(contract)
+          .$context<CallContext<ActorInput>>()
+          .use(errors),
         tree,
       ),
       useCases,
@@ -2112,11 +2119,11 @@ function isExecutable<Ctx>(
  * One middleware, because the span and the log both read the error the
  * client receives.
  */
-function clientCalls<Actor>(
-  family: Family<Actor>,
+function clientCalls<Actor, ActorInput>(
+  family: Family<Actor, string, ActorInput>,
   map: (error: unknown) => unknown,
   tenants: ReadonlyMap<string, string>,
-): MiddlewareFn<CallContext<Actor>> {
+): MiddlewareFn<CallContext<ActorInput>> {
   return async ({ context, next, path }) => {
     const span = tracer.startSpan(path.join('/'), { kind: SpanKind.SERVER });
     // A real span, sampled or not, is made active, so the use case's span
@@ -2190,8 +2197,9 @@ export function framework<
   Actor,
   TenantFields extends string,
   D extends ErrorMap = Record<never, never>,
+  ActorInput = Actor,
 >(options: {
-  family: Family<Actor, TenantFields>;
+  family: Family<Actor, TenantFields, ActorInput>;
   /**
    * The app's client errors, such as app-template's `clientErrors` and
    * `toRpcError`. Every procedure declares them next to Lattice's codes. An
@@ -2201,18 +2209,20 @@ export function framework<
     readonly declared: D & DeclaredCheck<D>;
     readonly map: (error: unknown) => unknown;
   };
-}): Framework<Actor, D, Record<never, never>, TenantFields> {
+}): Framework<Actor, D, Record<never, never>, TenantFields, ActorInput> {
   const errors = options.errors ?? { declared: {}, map: (error) => error };
   for (const code of Object.keys(errors.declared)) {
     if (latticeCodes.includes(code)) {
       throw new Error(`Lattice: "${code}" is a Lattice error code`);
     }
   }
-  return new Framework<Actor, D, Record<never, never>, TenantFields>(
-    options.family,
-    errors,
-    [],
-  );
+  return new Framework<
+    Actor,
+    D,
+    Record<never, never>,
+    TenantFields,
+    ActorInput
+  >(options.family, errors, []);
 }
 
 /** A procedure's mask: where its output holds maskable fields, and whose. */

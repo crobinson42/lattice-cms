@@ -2,7 +2,7 @@ import { NoopLogger } from '@hexok/logger';
 import { unscoped } from '@latticecms/core';
 import { createLocalClient } from '@ts-pf/server';
 import type { Credentials } from '../../app/ports/auth/credentials.js';
-import type { Actor } from '../../app/use-cases/context.js';
+import type { ActorInput } from '../../app/use-cases/context.js';
 import type { CrmApp } from '../../servers/app.js';
 
 /** The password every demo user signs in with. */
@@ -82,7 +82,7 @@ export async function seedDemo(deps: {
     await deps.credentials.set({ userId, email }, demoPassword);
   }
 
-  const as = (actor: Actor) => clientOf(deps.crm.app, actor);
+  const as = (actor: ActorInput) => clientOf(deps.crm.app, actor);
   const at = (offsetDays: number, hour = 10) => {
     const date = new Date(deps.now.getTime() + offsetDays * day);
     date.setUTCHours(hour, 0, 0, 0);
@@ -115,7 +115,7 @@ export async function seedDemo(deps: {
 }
 
 /** The API as one actor, over the app's router: what the seed writes through. */
-function clientOf(app: CrmApp['app'], actor: Actor) {
+function clientOf(app: CrmApp['app'], actor: ActorInput) {
   return createLocalClient(app, {
     context: { actor, logger: new NoopLogger() },
   });

@@ -13,6 +13,8 @@ metadata:
 
 # Lattice
 
+Upgrading? Read the package's changelog, `node_modules/@latticecms/core/CHANGELOG.md`. Each **Breaking** entry says how to migrate.
+
 Import from `@latticecms/core`. A collection is a slug and a Zod schema. `framework()` compiles each one into hexok use cases, hexok events and a ts-pf contract, with `find`, `count`, `countBy`, `get`, `create`, `update` and `delete`. Every generated piece is a real hexok `UseCase` and `Event`, and a real ts-pf procedure, so hand-written code takes its place with the same types.
 
 `@latticecms/core` runs on Node only. Browser code imports it with `import type`. A schema or rule a client shares lives in a module that does not import Lattice.
