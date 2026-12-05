@@ -2198,7 +2198,7 @@ it.each(storeCases.filter((c) => !c.needs?.includes('transactions')))('$name', (
 
 ## Stability
 
-From 1.0, core follows semver ([0058](../../docs/decisions/0058-after-1-0-lattice-follows-semver.md)): a breaking change to anything this section calls public is a major release. Until 1.0, it is a minor whose changeset starts with **Breaking** ([0039](../../docs/decisions/0039-before-1-0-a-breaking-change-is-a-minor-release-with-a-migration.md)). Anything this section does not call public can change in a minor.
+From 1.0, core follows semver ([0058](../../docs/decisions/0058-after-1-0-lattice-follows-semver.md)): a breaking change to anything this section calls public is a major release. The one exception is dropping a TypeScript version or Node line that has left its window, under Runtimes below. Until 1.0, it is a minor whose changeset starts with **Breaking** ([0039](../../docs/decisions/0039-before-1-0-a-breaking-change-is-a-minor-release-with-a-migration.md)). Anything this section does not call public can change in a minor.
 
 ### Public
 
@@ -2222,7 +2222,8 @@ From 1.0, core follows semver ([0058](../../docs/decisions/0058-after-1-0-lattic
   - `MemoryStore` matches MongoDB on a unique index over an array field, and its transactions roll back;
   - what `transaction`'s `work` promises, in [Transactions](#transactions);
   - `onDelete`: `restrict` counts rows the read filter hides, and any `onDelete` between two tenant fields throws at `build()` ([0062](../../docs/decisions/0062-restrict-counts-every-row-inside-one-tenant-field.md)). Relaxing either is a minor; tightening either is a major.
-- **Peer dependencies and runtimes**: `hexok` `^2.3.1`, `@ts-pf/*` `^1.2.0`, `zod` `^4.1.0`, `@hexok/logger` `^0.2.0` and `@opentelemetry/api` `^1.3.0`; Node 22.11 or later; TypeScript 6 and 5.9. CI type-checks the built declarations and the crm on both. Dropping a supported major of a dependency, TypeScript 5.9 or Node 22 is a major. On 5.9, see the `tenantOf` note in [Tenancy](#tenancy).
+- **Peer dependencies**: `hexok` `^2.3.1`, `@ts-pf/*` `^1.2.0`, `zod` `^4.1.0`, `@hexok/logger` `^0.2.0` and `@opentelemetry/api` `^1.3.0`. Dropping a supported major of one of them is a major.
+- **Runtimes, by window** ([0058](../../docs/decisions/0058-after-1-0-lattice-follows-semver.md)): TypeScript from the oldest version CI checks through the repository's own, today 5.9 and 6, where a version leaves the window about two years after its release; and Node 22.11 or later, on a line in active or maintenance LTS. CI type-checks the built declarations and the crm on both TypeScript versions. Dropping a TypeScript version that has left the window, or a Node line after its end of life (Node 22: April 2027), is a minor whose changeset starts with **Breaking**. On 5.9, see the `tenantOf` note in [Tenancy](#tenancy).
 
 ### Not public
 

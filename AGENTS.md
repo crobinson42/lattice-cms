@@ -30,6 +30,15 @@ A decision record is the current best answer and its reason. It is not a law.
 
 Apps depend on published releases, but breaking changes are still allowed ([0039](docs/decisions/0039-before-1-0-a-breaking-change-is-a-minor-release-with-a-migration.md)). Ship one as a minor release. Its changeset starts with **Breaking** and says how to migrate. When the right fix changes a public type, an API, a test or a decision, make that change. Do not add a shim, an adapter, a compatibility flag, an optional parameter or a second code path to avoid touching existing code. A fix that seems to need a workaround is a sign the design needs another look: use plan mode, think it through, and propose the change.
 
+## After 1.0, semver
+
+From core's and store-mongo's 1.0.0, [0058](docs/decisions/0058-after-1-0-lattice-follows-semver.md) governs them: a breaking change is no longer a minor. The rest of the section above still holds: the fix is the refactor, and no shim ships to avoid a major. The cli and the admin stay on 0.x. What is public is each README's "Stability" section.
+
+- A breaking change to anything "Stability" lists is a major, with one exception, below. Do not write it in a minor. Open an issue with its migration note; it waits for the next planned major.
+- Deprecating within a major is allowed when the old API only calls the new one and keeps no logic of its own. This is the one exception to "no second code path", and it is not a shim, which avoids a major. List it under the README's "Deprecations", with the major that removes it.
+- The exception: dropping a TypeScript version that has left its window, or a Node line after its end of life, is a minor whose changeset starts with **Breaking** (0058 states the windows).
+- A new error code is a minor.
+
 ## Ask before you build
 
 Stop and ask the maintainer before you:

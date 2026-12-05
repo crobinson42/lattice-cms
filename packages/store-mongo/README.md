@@ -364,7 +364,7 @@ store-mongo follows semver from 1.0, as core does ([0058](../../docs/decisions/0
 
   Each takes the name MongoDB gives its keys. `id` is `_id` in keys.
 - **These behaviors:** `MongoStore` runs a transaction's calls one at a time, in the order they were made; `ensure()` throws an `Error` that names an existing index that differs, with no `cause`; the relay delivers at least once, with the same id each time; a standalone server works, without transactions.
-- **Dependencies and runtimes:** peers `@latticecms/core`, `hexok` `^2.3.1`, `zod` `^4.1.0`, `@hexok/logger` `^0.2.0` and `@opentelemetry/api` `^1.3.0`; Node 22.11 or later; TypeScript as core says. `MigrationContext.db` is the driver's `Db`, and `MigrateOptions.logger` and the relay's `logger` are `@hexok/logger`'s. The `mongodb` driver is a dependency, `^7.9.1`; its next major is a major here.
+- **Dependencies and runtimes:** peers `@latticecms/core`, `hexok` `^2.3.1`, `zod` `^4.1.0`, `@hexok/logger` `^0.2.0` and `@opentelemetry/api` `^1.3.0`. Node and TypeScript follow core's windows ([0058](../../docs/decisions/0058-after-1-0-lattice-follows-semver.md)). `MigrationContext.db` is the driver's `Db`, and `MigrateOptions.logger` and the relay's `logger` are `@hexok/logger`'s. The `mongodb` driver is a dependency, `^7.9.1`; its next major is a major here.
 
 ### Not public
 

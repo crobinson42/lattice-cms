@@ -56,6 +56,7 @@ Read the decision rules in [AGENTS.md](../../AGENTS.md#decisions) before you rel
 | [0054](0054-a-store-takes-a-transactions-calls-together.md) | A store takes a transaction's calls together | default | The MongoDB driver supports calls at the same time in a transaction, or waiting in turn makes an app's transactions too slow. |
 | [0055](0055-the-app-chooses-its-write-concern.md) | The app chooses its write concern | default | An app loses a write it relied on because it did not set a write concern, or MongoDB's default becomes majority on every replica set. |
 | [0057](0057-packages-read-no-files-at-load.md) | Packages read no files at load; a generated constant holds the version | default | The version in a tracer stops being worth a generated file, or TypeScript can import a package's package.json without moving rootDir. |
+| [0058](0058-after-1-0-lattice-follows-semver.md) | After 1.0, Lattice follows semver | lock | An app needs a fix on an older major, or a major release comes more than about twice a year. |
 | [0059](0059-stored-values-follow-json-for-undefined.md) | Stored values follow JSON for undefined | default | A store can keep `undefined`, or an app needs an array that holds `undefined` and refuses null. |
 | [0060](0060-the-app-declares-its-refusals.md) | The app declares its refusals | default | hexok gains a mark for an expected error, or an app needs one code of a catalog to be a refusal and the rest a failure. |
 | [0061](0061-repo-update-writes-its-patch-as-given.md) | Repo.update writes its patch as given | default | An app ships a bad stored document through `Repo.update` that a check could have caught without a read, or a store can check a merged document inside its write. |
@@ -71,8 +72,6 @@ Read the decision rules in [AGENTS.md](../../AGENTS.md#decisions) before you rel
 
 These are not decided yet. Treat them as context, not rules.
 
-| ID | Decision | Strength | Revisit when |
-| --- | --- | --- | --- |
-| [0058](0058-after-1-0-lattice-follows-semver.md) | After 1.0, Lattice follows semver | lock | An app needs a fix on an older major, or a major release comes more than about twice a year. |
+None.
 
 9 superseded records are history and not listed. Do not follow them.
