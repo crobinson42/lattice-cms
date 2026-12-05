@@ -185,6 +185,7 @@ describe('activities in a browser', () => {
         .getByRole('article')
         .filter({ hasText: 'Budget is signed off.' })
         .locator('p')
+        // biome-ignore lint/performance/useDomNodeTextContent: the rendered line break is what this checks, and textContent has none
         .innerText(),
     ).toBe('Budget is signed off.\nThey want a pilot first.');
   });

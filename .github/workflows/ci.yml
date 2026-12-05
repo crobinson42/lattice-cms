@@ -59,6 +59,8 @@ jobs:
 
       - run: npm run lint
       - run: npm run type-check
+      # Both apps are on TypeScript 5.9, and core promises it beside 6.
+      - run: npm run type-check:ts59
       # How a procedure's type cost grows with the number of collections.
       # type-check has built core, which this measures.
       - run: npm run type-cost -w @latticecms/core

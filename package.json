@@ -20,7 +20,8 @@
     "version-packages": "changeset version && node scripts/versions.mjs",
     "release": "changeset publish",
     "decisions": "node scripts/decisions.mjs",
-    "walkthrough": "turbo run walkthrough"
+    "walkthrough": "turbo run walkthrough",
+    "type-check:ts59": "node scripts/ts59.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "~2.6.6",

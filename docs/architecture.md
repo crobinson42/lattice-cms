@@ -587,7 +587,7 @@ REST with path parameters is not offered. If an outside partner needs it, it is 
 - `lattice migration <name> [--transaction] [--dry-run]` writes the next numbered migration and appends it to the list, with the same edits. The next id comes from the list's ids, and a gap or a duplicate is refused in `migrate()`'s words. The stub's `up()` throws until it is written, so a deploy can never record an unwritten migration as done.
 - `lattice migrate` imports the app's built module, which exports `{ store, migrations }`, and checks both. It starts the store, runs store-mongo's `migrate()` with a console logger, and stops the store. Its output is `migrate()`'s log, and a failure is exit 1 with one line. store-mongo and `@hexok/logger` are resolved from the app, as optional peers, only for this command. The crm's module is `src/servers/scripts/migrate.ts`, and its store settings live in `src/infra/store.ts`.
 - Config is the optional `"lattice"` key in the app's `package.json`: the collections directory, the composition, the events catalog, the migrations directory, the built migrate module, and `tenant`, which has no default. Every path must be inside the app; a command checks that the paths it needs exist. The paths default to the crm's layout, and the crm sets `tenant: 'organizationId'`. A bad config is exit 2, naming the key.
-- Core exports `labelOf`, `reservedNames`, `reservedSlugSuffixes` and `reservedFields` for tools, so the CLI copies none of core's rules.
+- Core exports `reservedNames`, `reservedSlugSuffixes` and `reservedFields` for tools, so the CLI copies none of core's rules.
 
 ## Observability
 
