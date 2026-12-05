@@ -145,6 +145,7 @@ import { family, tenancy } from '@latticecms/core';
 import type { UseCase } from 'hexok';
 import { z } from 'zod';
 import { role } from '../../domain/collections/memberships.js';
+import { DomainError } from '../../domain/errors/domain.js';
 
 /** A member acting in one organization, with its role there; the edge checked both. */
 const memberSchema = z.strictObject({
@@ -180,12 +181,14 @@ export const AppUseCase = family({
     organizationId: (actor) =>
       'support' in actor ? tenancy.bypass : actor.organizationId,
   },
+  // Its domain errors are refusals; any other error is logged as a failure.
+  refusals: [DomainError],
 });
 
 export type AppCtx = UseCase.Ctx<typeof AppUseCase>;
 ```
 
-`family({ actor, actorId, tenantOf? })` builds a hexok `UseCase.context` family.
+`family({ actor, actorId, tenantOf?, refusals? })` builds a hexok `UseCase.context` family.
 
 A caller passes `{ actor, logger }` (`CallContext<Actor>`): the actor, and a `@hexok/logger` `Logger` for the call. Lattice adds `access`, the call's access, so a use case receives `{ actor, logger, access }` (`FamilyContext<Actor>`).
 
@@ -193,6 +196,8 @@ A caller passes `{ actor, logger }` (`CallContext<Actor>`): the actor, and a `@h
 - The actor is parsed once per call, and everything after sees the parsed value: access functions, `tenantOf`'s entries, `actorId`, log lines, `execute`'s `ctx.actor` and events. Keys the schema strips never reach them, and a transform's output does. Make an actor union of `z.strictObject`s when a key changes meaning, such as a `support` flag, so an actor that mixes the shapes is refused rather than read as one of them.
 - `actorId` names the id that log lines and collection events carry. The family exposes `actor`, `actorId` and `tenantOf`, so hand-written code calls `AppUseCase.actorId(ctx.actor)`.
 - `tenantOf` is a map keyed by tenant field. Each entry returns the actor's tenant id, `tenancy.bypass` or `tenancy.none`. Each tenanted collection's field needs an entry; see [Tenancy](#tenancy).
+- `refusals` lists the app's hexok `Errors` catalogs whose members are refusals, such as `[DomainError]`. A refusal is logged at info, and its span's status stays unset. A `LatticeError` and a hexok `VALIDATION` always are refusals. Any other error is a failure, logged at error, a member of an unlisted catalog included. A library's catalog, such as `MongoStoreError`, names the app's mistakes, so it stays off the list. hexok has no mark for an expected error, so the app says which ones are.
+- List each catalog that `errors.map` sends to clients. A member of one the family does not list still reaches the client with its code, but its log line and both spans record a failure.
 - Every call writes one line through a child of `ctx.logger` with `collection`, `action`, `actorId`, `tenantId` (or `tenancy: 'bypass'` or `'none'`), `outcome` and `durationMs`. The tenant is the one for the call's own collection. No other entry of `tenantOf` runs for the line, and a call on a global collection has no tenant in it.
 - A hand-written use case extends the family with a `collection` static, and `input` and `output` schemas for a method. Its token is `<slug>.<name>`.
 - A method also says what it does, in `summary`, and how it affects data, in `effect`: `read`, `write` or `destructive`. They become its procedure's `docs` and `mcp` meta, so MCP tools, OpenAPI and the admin describe it from one place. An override declares neither: it keeps the meta of the operation it replaces.
@@ -858,7 +863,7 @@ Lattice traces through `@opentelemetry/api`. With no OpenTelemetry SDK registere
 
 - The procedure span is active while the procedure runs. The use case span is its child, or the caller's span's on a direct `useCases.*.execute`.
 - A store's spans, such as MongoStore's, are children of the active span: the procedure's, or the caller's. hexok has no hook around `execute`, so the use case span cannot be made active: a store call is its sibling, not its child.
-- `lattice.outcome` is `ok`, `refused` or `failed`. A refusal (`FORBIDDEN`, `NOT_FOUND`, `VALIDATION`, any declared code) sets `lattice.code` and leaves the status unset: it is the caller's, not a failure. An unexpected throw sets status ERROR and `error.type`, the error's name. It records no exception event, because an error's message and stack can quote a value. The log line carries the error.
+- `lattice.outcome` is `ok`, `refused` or `failed`. A refusal sets `lattice.code` and leaves the status unset: it is the caller's, not a failure. On the use case span, a refusal is a `LatticeError` such as `FORBIDDEN` or `NOT_FOUND`, a `VALIDATION`, or a member of a catalog in `family({ refusals })`. On the procedure span, it is a declared code the client receives, unless the family recorded the error as a failure. An unexpected throw sets status ERROR and `error.type`, the error's name. It records no exception event, because an error's message and stack can quote a value. The log line carries the error.
 - A guard's refusal, and ts-pf's own input check, happen before the use case's hooks: they show on the procedure span only.
 - A span carries no input, no document and no masked value: only names, ids, codes and outcomes.
 
@@ -2138,7 +2143,7 @@ The tests prove each of these.
 
 - A client of the contract needs no type annotations at the call site.
 - An override keeps the contract's types, and a method adds a typed procedure.
-- Each call writes one log line. Each refusal is logged once, whether the call came over RPC, in process, or through `useCases`.
+- Each call writes one log line. Each refusal is logged once, whether the call came over RPC, in process, or through `useCases`. A refusal is a `LatticeError`, a hexok `VALIDATION`, or a member of a catalog the family lists in `refusals`. Anything else is a failure, logged at error.
 - No use case runs when access says `false`, and no row outside an access `Where` is read, changed or returned.
 - Each access function runs once per call. Create's runs again only when its data differs; see [Access](#access).
 - No call reaches another tenant's rows through its scope, and every bypassed call is logged. `onDelete`'s system steps cross tenants only where [Refs and `onDelete`](#refs-and-ondelete) says so.

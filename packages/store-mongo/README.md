@@ -313,7 +313,7 @@ Each store call is one OpenTelemetry client span, a child of the active span, th
 | `MigrationError` | `NoTransactions` | A migration asks for a transaction on a deployment without them. Thrown before any migration runs |
 | `MigrationError` | `LockTimeout`, `LockLost` | Another process held the lock past `waitMs`, or the lease was lost while a migration ran |
 
-Each but `MongoStoreCallError` is a hexok `Errors` catalog, so `MongoStoreError.is(error)` and `error.code` narrow it.
+Each but `MongoStoreCallError` is a hexok `Errors` catalog, so `MongoStoreError.is(error)` and `error.code` narrow it. Each is a failure, not a refusal: a use case logs it at error and its spans record ERROR. Leave them out of `family({ refusals })`.
 
 **A `MongoStoreCallError` carries no stored or queried value.** A driver's error can quote a document or a filter in its message, its stack and its `errorResponse`, and an error reaches logs and spans. So the store's calls never throw it, `ensure()` and `transaction` included. They throw this instead:
 

@@ -22,7 +22,7 @@ import {
   vi,
 } from 'vitest';
 import { z } from 'zod';
-import { MongoStore } from './index.js';
+import { MongoStore, MongoStoreError } from './index.js';
 import { databases } from './test/databases.js';
 
 const dbs = databases();
@@ -257,5 +257,48 @@ describe('MongoStore spans', () => {
     expect(reveals(recordedValues(exporter.getFinishedSpans()), secret)).toBe(
       false,
     );
+  });
+
+  it('give a call to a store that is not started an error line and failed spans', async () => {
+    // A lifecycle error is the app's mistake, not a refusal, though
+    // MongoStoreError is a hexok catalog.
+    const Deals = collection('deals', {
+      schema: z.object({ title: z.string() }),
+    });
+    const AppUseCase = family({
+      actor: z.object({ userId: z.string() }),
+      actorId: (actor) => actor.userId,
+    });
+    const { app } = framework({ family: AppUseCase })
+      .collection(Deals, { access: { read: () => true } })
+      .build({
+        store: new MongoStore({ url: dbs.url, database: dbs.fresh() }),
+        events: { publish: async (_event: object) => {} },
+      });
+    const logger = new MemoryLogger();
+
+    const error = await createLocalClient(app, {
+      context: { actor: { userId: 'u1' }, logger },
+    })
+      .deals.find({})
+      .catch((thrown: unknown) => thrown);
+
+    // An in-process caller receives the error itself; HTTP sends INTERNAL.
+    expect(MongoStoreError.is(error) && error.code).toBe('NotStarted');
+    expect(logger.records).toMatchObject([
+      {
+        level: 'error',
+        error: { name: 'store-mongo.NotStarted' },
+        fields: { action: 'find', outcome: 'failed' },
+      },
+    ]);
+    for (const name of ['deals/find', 'deals.find']) {
+      const failed = named(name);
+      expect(failed.status.code).toBe(SpanStatusCode.ERROR);
+      expect(failed.attributes).toMatchObject({
+        'lattice.outcome': 'failed',
+        'error.type': 'store-mongo.NotStarted',
+      });
+    }
   });
 });

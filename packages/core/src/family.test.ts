@@ -5,6 +5,7 @@ import { Errors, type UseCase } from 'hexok';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { LatticeError } from './errors.js';
+import { DomainError } from './fixtures/app-errors.js';
 import {
   AppUseCase,
   actor,
@@ -50,8 +51,9 @@ class CountingPublish extends AppUseCase('posts.publish', {
   }
 }
 
-class AppError extends Errors('app', {
-  Locked: { message: 'Post is locked' },
+/** A catalog the family does not list, such as a library's. */
+class UnlistedError extends Errors('unlisted', {
+  Broken: { message: 'Something broke' },
 }) {}
 
 /** The code a call fails with, or 'ok'. A client receives a PFError; `execute` throws the LatticeError. */
@@ -290,6 +292,24 @@ describe('family logging', () => {
     ]);
   });
 
+  it('logs a member of a catalog it does not list as a failure', async () => {
+    const { publish } = setup();
+    const { root, logger } = requestLogger();
+
+    publish.throws = UnlistedError.Broken();
+    await expect(
+      publish.execute(callContext(logger), { id: 'p1' }),
+    ).rejects.toThrow();
+
+    expect(root.records).toMatchObject([
+      {
+        level: 'error',
+        message: 'Something broke',
+        fields: { ...callFields, outcome: 'failed' },
+      },
+    ]);
+  });
+
   it('logs a refusal once at info with its code, never at error', async () => {
     const { publish } = setup();
     const { root, logger } = requestLogger();
@@ -302,7 +322,7 @@ describe('family logging', () => {
     await expect(
       publish.execute(callContext(logger), { id: 'p1' }),
     ).rejects.toThrow();
-    publish.throws = AppError.Locked();
+    publish.throws = DomainError.PostLocked({ id: 'p1' });
     await expect(
       publish.execute(callContext(logger), { id: 'p1' }),
     ).rejects.toThrow();
@@ -323,7 +343,7 @@ describe('family logging', () => {
           ...callFields,
           outcome: 'refused',
           catalog: 'app',
-          code: 'Locked',
+          code: 'PostLocked',
         },
       },
     ]);
