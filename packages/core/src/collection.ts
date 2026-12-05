@@ -713,7 +713,10 @@ export type AnyCollection = Omit<
 
 /**
  * Names a schema field or the tenant field cannot take: the system fields,
- * which would be replaced, and the `Where` keys, which would read as a filter.
+ * which would be replaced, the `Where` keys, which would read as a filter,
+ * and `if`, kept for a condition a client sends beside an update's fields
+ * (0067). A name that starts with `_` is reserved too, for Lattice's later
+ * system fields.
  */
 export const reservedFields = [
   'id',
@@ -721,8 +724,22 @@ export const reservedFields = [
   'updatedAt',
   'and',
   'or',
+  'if',
 ] as const;
-type ReservedField = (typeof reservedFields)[number];
+type ReservedField = (typeof reservedFields)[number] | `_${string}`;
+
+function isReservedField(name: string): boolean {
+  return (
+    reservedFields.some((reserved) => reserved === name) || name.startsWith('_')
+  );
+}
+
+/**
+ * Names a relation or a method cannot take: generated operations Lattice
+ * keeps for later (0067).
+ */
+export const reservedOperations = ['upsert'] as const;
+export type ReservedOperation = (typeof reservedOperations)[number];
 
 // Names a store would misread: MongoDB reads a dot as a path, a leading `$`
 // as an operator, and `_id` is where a store keeps `id`.
@@ -758,19 +775,19 @@ type TenantCheck<Shape extends z.core.$ZodShape, Tenant extends string> = [
 // A rejected schema adds a key the options lack, so the error names the
 // field. Only top-level Dates are checked here; collection() finds the rest.
 type FieldCheck<Shape extends z.core.$ZodShape> = [
-  keyof Shape & ReservedField,
+  keyof Shape & StoreName,
 ] extends [never]
-  ? [keyof Shape & StoreName] extends [never]
+  ? [keyof Shape & ReservedField] extends [never]
     ? [DateField<Shape>] extends [never]
       ? unknown
       : {
           readonly '~error': `"${DateField<Shape> & string}" is a Date; store an ISO string (z.iso.datetime())`;
         }
     : {
-        readonly '~error': `"${keyof Shape & StoreName & string}" is not a valid field name: it contains ".", starts with "$" or is "_id"`;
+        readonly '~error': `"${keyof Shape & ReservedField & string}" is a reserved field name`;
       }
   : {
-      readonly '~error': `"${keyof Shape & ReservedField}" is a reserved field name`;
+      readonly '~error': `"${keyof Shape & StoreName & string}" is not a valid field name: it contains ".", starts with "$" or is "_id"`;
     };
 
 /** The schemas inside `schema`, each with the path suffix that reaches it. */
@@ -939,7 +956,9 @@ type RelationNameCheck<
   Slug extends string,
   Shape extends z.core.$ZodShape,
   R,
-> = [keyof R & (keyof Shape | Action | 'read')] extends [never]
+> = [keyof R & (keyof Shape | Action | 'read' | ReservedOperation)] extends [
+  never,
+]
   ? {
       [K in keyof R]: R[K] extends { readonly target: Slug }
         ? `${K & string} relates ${Slug} to itself, which many() does not support`
@@ -950,7 +969,7 @@ type RelationNameCheck<
       : { readonly '~error': E }
     : never
   : {
-      readonly '~error': `relation "${keyof R & (keyof Shape | Action | 'read') & string}" has the name of a field, an action or an access key`;
+      readonly '~error': `relation "${keyof R & (keyof Shape | Action | 'read' | ReservedOperation) & string}" has the name of a field, an action, an access key or a reserved name`;
     };
 
 export function collection<
@@ -1020,10 +1039,10 @@ export function collection<
     RelationCheck<Slug, Shape, Tenant, R>,
 ): Collection<Slug, Shape, Tenant, RelationsOf<Slug, Tenant, R>, M, S | H, H> {
   for (const [name, field] of Object.entries(options.schema.shape)) {
-    if (reservedFields.some((reserved) => reserved === name)) {
+    if (isStoreName(name)) throw new Error(`Lattice: ${storeNameError(name)}`);
+    if (isReservedField(name)) {
       throw new Error(`Lattice: "${name}" is a reserved field name`);
     }
-    if (isStoreName(name)) throw new Error(`Lattice: ${storeNameError(name)}`);
     checkKey(`${slug}.${name}`, field);
     checkField(`${slug}.${name}`, field);
   }
@@ -1031,8 +1050,7 @@ export function collection<
   const { tenant } = options;
   if (
     tenant !== undefined &&
-    ([...names, ...reservedFields].some((name) => name === tenant) ||
-      isStoreName(tenant))
+    (names.includes(tenant) || isReservedField(tenant) || isStoreName(tenant))
   ) {
     throw new Error(
       `Lattice: tenant "${tenant}" is stamped by Lattice; it cannot be a schema field, a reserved name or an invalid field name`,
@@ -1040,9 +1058,13 @@ export function collection<
   }
   const relations: Readonly<Record<string, AnyMany>> = options.relations ?? {};
   for (const [name, relation] of Object.entries(relations)) {
-    if ([...names, ...actions, 'read'].some((other) => other === name)) {
+    if (
+      [...names, ...actions, ...reservedOperations, 'read'].some(
+        (other) => other === name,
+      )
+    ) {
       throw new Error(
-        `Lattice: relation "${name}" has the name of a field, an action or an access key`,
+        `Lattice: relation "${name}" has the name of a field, an action, an access key or a reserved name`,
       );
     }
     if (relation.target === slug) {
@@ -1306,7 +1328,7 @@ function relationOf(
     (name) =>
       name === parentField ||
       name === targetField ||
-      reservedFields.some((reserved) => reserved === name) ||
+      isReservedField(name) ||
       name === tenant ||
       isStoreName(name),
   );

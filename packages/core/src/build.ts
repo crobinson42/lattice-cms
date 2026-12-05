@@ -47,6 +47,8 @@ import {
   type AnyRelation,
   type Operations,
   operations,
+  type ReservedOperation,
+  reservedOperations,
 } from './collection.js';
 import {
   type Body,
@@ -123,6 +125,15 @@ export const reservedNames = [
   'router',
 ] as const;
 type Reserved = (typeof reservedNames)[number];
+
+/**
+ * Slug endings a collection cannot take (0067). `_versions` is kept for a
+ * collection's versions (0052): a later `versions` option adds
+ * `<slug>_versions`, which holds the versions and drafts and their
+ * operations. A slug that starts with `_` is Lattice's too.
+ */
+export const reservedSlugSuffixes = ['_versions'] as const;
+type ReservedSlugSuffix = (typeof reservedSlugSuffixes)[number];
 
 type Ctor<I> = abstract new (...args: never[]) => I;
 
@@ -284,11 +295,12 @@ type MethodCheck<C, Col extends AnyCollection, N, Ctx> = N extends
   | Action
   | 'read'
   | Reserved
+  | ReservedOperation
   | keyof Col['relations']
   | `${string}.${string}`
   ? Ctor<unknown> &
       MethodStatics & {
-        readonly '~error': `"${N & string}" is a generated operation, an access key, a relation, a ts-pf implementer key, or has a dot`;
+        readonly '~error': `"${N & string}" is a generated operation, an access key, a relation, a ts-pf implementer key, a reserved name, or has a dot`;
       }
   : C extends {
         readonly input: infer I extends z.ZodType;
@@ -371,13 +383,21 @@ type SlugCheck<C extends AnyCollection, E extends Entries> = C extends {
   readonly slug: Reserved;
 }
   ? { readonly '~error': `"${C['slug']}" is a ts-pf implementer key` }
-  : C['slug'] extends keyof E
-    ? { readonly '~error': `"${C['slug']}" is already a collection` }
-    : [keyof JoinEntries<C> & (keyof E | C['slug'])] extends [never]
-      ? unknown
-      : {
-          readonly '~error': `the join collection "${keyof JoinEntries<C> & (keyof E | C['slug']) & string}" is already a collection`;
-        };
+  : C['slug'] extends `_${string}`
+    ? {
+        readonly '~error': `"${C['slug']}" starts with "_", which Lattice keeps for its own collections`;
+      }
+    : C['slug'] extends `${string}${ReservedSlugSuffix}`
+      ? {
+          readonly '~error': `"${C['slug']}" ends with "${ReservedSlugSuffix}", which Lattice keeps for a collection's versions`;
+        }
+      : C['slug'] extends keyof E
+        ? { readonly '~error': `"${C['slug']}" is already a collection` }
+        : [keyof JoinEntries<C> & (keyof E | C['slug'])] extends [never]
+          ? unknown
+          : {
+              readonly '~error': `the join collection "${keyof JoinEntries<C> & (keyof E | C['slug']) & string}" is already a collection`;
+            };
 
 // A collection's tenant field needs an entry in the family's tenantOf. A
 // rejected collection adds a key it lacks, so the error names it.
@@ -1274,6 +1294,12 @@ export class Framework<
           `Lattice: "${slug}" starts with "_", which Lattice keeps for its own collections`,
         );
       }
+      const suffix = reservedSlugSuffixes.find((end) => slug.endsWith(end));
+      if (suffix !== undefined) {
+        throw new Error(
+          `Lattice: "${slug}" ends with "${suffix}", which Lattice keeps for a collection's versions`,
+        );
+      }
     }
     for (const join of joins) {
       if (
@@ -1296,7 +1322,9 @@ export class Framework<
     const methods: Entry['methods'] = options.methods ?? {};
     for (const name of Object.keys(methods)) {
       if (
-        [...reservedNames, ...actions, 'read'].some((key) => key === name) ||
+        [...reservedNames, ...actions, ...reservedOperations, 'read'].some(
+          (key) => key === name,
+        ) ||
         relations.some(([relation]) => relation === name) ||
         name.includes('.')
       ) {

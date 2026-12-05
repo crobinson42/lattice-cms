@@ -527,21 +527,28 @@ describe('overrides and names', () => {
 
   it('a relation named like a field or an action, or of a collection to itself', () => {
     expect(() =>
-      // @ts-expect-error relation "title" has the name of a field, an action or an access key
+      // @ts-expect-error relation "title" has the name of a field, an action, an access key or a reserved name
       collection('notes', {
         schema: z.object({ title: z.string() }),
         relations: { title: many('tags', { through: 'note_tags' }) },
       }),
     ).toThrow(
-      'relation "title" has the name of a field, an action or an access key',
+      'relation "title" has the name of a field, an action, an access key or a reserved name',
     );
     expect(() =>
-      // @ts-expect-error relation "find" has the name of a field, an action or an access key
+      // @ts-expect-error relation "find" has the name of a field, an action, an access key or a reserved name
       collection('notes', {
         schema: z.object({ text: z.string() }),
         relations: { find: many('tags', { through: 'note_tags' }) },
       }),
     ).toThrow('relation "find" has the name');
+    expect(() =>
+      // @ts-expect-error relation "upsert" is a name Lattice keeps for an operation
+      collection('notes', {
+        schema: z.object({ text: z.string() }),
+        relations: { upsert: many('tags', { through: 'note_tags' }) },
+      }),
+    ).toThrow('relation "upsert" has the name');
     expect(() =>
       // @ts-expect-error friends relates users to itself, which many() does not support
       collection('users', {
@@ -589,6 +596,30 @@ describe('overrides and names', () => {
         },
       }),
     ).toThrow('"note_tags" link field "createdAt"');
+    expect(() =>
+      // @ts-expect-error link field "tags.if" is a reserved name (0067)
+      collection('notes', {
+        schema: z.object({ text: z.string() }),
+        relations: {
+          tags: many('tags', {
+            through: 'note_tags',
+            fields: z.object({ if: z.number() }),
+          }),
+        },
+      }),
+    ).toThrow('"note_tags" link field "if"');
+    expect(() =>
+      // @ts-expect-error link field "tags._rank" is a reserved name (0067)
+      collection('notes', {
+        schema: z.object({ text: z.string() }),
+        relations: {
+          tags: many('tags', {
+            through: 'note_tags',
+            fields: z.object({ _rank: z.number() }),
+          }),
+        },
+      }),
+    ).toThrow('"note_tags" link field "_rank"');
   });
 
   it('a method named like a relation, and a join slug already in use', () => {
@@ -606,7 +637,7 @@ describe('overrides and names', () => {
         .collection(Shelves, { access: open })
         .collection(Books, {
           access: { ...open, shelves: () => true },
-          // @ts-expect-error "shelves" is a generated operation, an access key, a relation, a ts-pf implementer key, or has a dot
+          // @ts-expect-error "shelves" is a generated operation, an access key, a relation, a ts-pf implementer key, a reserved name, or has a dot
           methods: { shelves: ShelvesMethod },
         }),
     ).toThrow('"books.shelves" cannot be a method name');

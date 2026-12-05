@@ -74,7 +74,7 @@ Every edit is computed before any file is written. The new texts are staged in f
 
 The command refuses, writes nothing and exits 1 when:
 
-- the slug is not lower snake case, or is one of core's `reservedNames`;
+- the slug is not lower snake case, is one of core's `reservedNames`, or ends with one of its `reservedSlugSuffixes`;
 - the collection's file or test exists, or a file in the collections directory (`.ts`, `.tsx`, `.mts` or `.cts`, but tests and declarations) has the slug in core's `collection()`, by any name it imports it as, or in a relation's `through`;
 - the composition or the catalog already imports or declares the export's name at the top level, or already registers it or lists its events;
 - the field `--tenant` names is one of core's `reservedFields`, or is not a field name;

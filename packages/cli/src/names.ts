@@ -1,4 +1,8 @@
-import { reservedFields, reservedNames } from '@latticecms/core';
+import {
+  reservedFields,
+  reservedNames,
+  reservedSlugSuffixes,
+} from '@latticecms/core';
 import { Exit } from './exit.js';
 
 /** What a slug becomes: its file name, its export and its events' prefix. */
@@ -25,6 +29,13 @@ export function namesOf(slug: string): Names {
   }
   if (reservedNames.some((name) => name === slug)) {
     throw new Exit(`"${slug}" is reserved: a ts-pf implementer key`, 1);
+  }
+  const suffix = reservedSlugSuffixes.find((end) => slug.endsWith(end));
+  if (suffix !== undefined) {
+    throw new Exit(
+      `"${slug}" is reserved: Lattice keeps slugs ending "${suffix}" for a collection's versions`,
+      1,
+    );
   }
   const words = slug.split('_');
   const upper = (word: string) => `${word[0]?.toUpperCase()}${word.slice(1)}`;

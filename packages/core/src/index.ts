@@ -12,6 +12,7 @@ export {
   framework,
   type Repos,
   reservedNames,
+  reservedSlugSuffixes,
   type UpdateInput,
   type UseCases,
 } from './build.js';

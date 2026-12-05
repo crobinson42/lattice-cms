@@ -353,7 +353,7 @@ export {
 - `fields: { amount: { read } }` gives each maskable field its read rule, and is required exactly when `C` has one; see [Field masking](#field-masking).
 - `methods: { name: Class }` adds a procedure. `overrides: { action: Class }` replaces a generated one.
 - Each class must name `C` and its token, and its `execute` must take and return the procedure's types. A mismatch, a reserved name, or a slug added twice is a compile error and a runtime throw.
-- A slug, relation or method may not be one of `reservedNames`: `$context`, `use`, `useAfter`, `middleware` and `router`, the ts-pf implementer's own keys.
+- A slug, relation or method may not be one of `reservedNames`: `$context`, `use`, `useAfter`, `middleware` and `router`, the ts-pf implementer's own keys. A relation or method may not be `upsert` either, which Lattice keeps for a generated operation ([Reserved names](#reserved-names)).
 - A method without `summary` and `effect`, and an override with either, is a compile error and a runtime throw. The error names the method or override. A blank `summary` throws.
 
 `.contract` is the ts-pf contract, built once on first read. `Contract<E, D>` is its type.
@@ -684,7 +684,7 @@ const Posts = collection('posts', {
 - `posts.categories.list({ id, where?, sort?, limit?, after? })` pages the post's links, with find's `where`, `sort` and cursor over the link documents. It runs the post's `read` access: a post outside it is `NOT_FOUND`.
 - `posts.categories.set({ id, links })` replaces the post's links: each link is `{ categoriesId, ...fields }`, at most 1000, and a target repeated is `VALIDATION`. It runs the post's `update` access. It diffs, in one `store.transaction()`: links no longer listed are deleted, new ones inserted, and changed fields updated; an unchanged link keeps its id and `createdAt`. Each change emits its own join event, delivered as a delete's events are. It returns the links in the order given. A tenant bypass cannot set.
 - Both are use cases in the family (`useCases.posts.categories.set`), and can be overridden: `overrides: { categories: { set: ReorderCategories } }`. With `operations`, `list` is exposed with `get`, and `set` with `update`.
-- A relation name may not be a schema field, an operation, `read`, a method or a ts-pf implementer key, and `through` may not be another collection's slug. A collection cannot relate to itself with `many()`. A link field may not be named like the two ref fields, a reserved name or the tenant field. Method names may not contain a dot. Each is a compile error and a throw.
+- A relation name may not be a schema field, an operation, `read`, a method, a ts-pf implementer key or `upsert`, and `through` may not be another collection's slug, start with `_` or end with `_versions`. A collection cannot relate to itself with `many()`. A link field may not be named like the two ref fields, a reserved name or the tenant field. Method names may not contain a dot. Each is a compile error and a throw.
 
 #### Population
 
@@ -1835,9 +1835,9 @@ The edge checks the organization header on every call, as in [The auth edge](#th
 
 Returns a `Collection` with `slug`, `label`, `schema`, `tenant`, `indexes`, `output`, `clientOutput`, `clientInput`, `queryOutput`, `maskable`, `serverFields`, `hidden`, `events` and `hooks()`. `output` is the stored document's schema: the collection's schema plus `id`, `createdAt`, `updatedAt` and the tenant field. `clientOutput` is the document a client receives: `output`, with each maskable field optional and each hidden field left out of its type. `clientInput` is what create takes: the collection's schema without its server fields. `queryOutput` is what a client's `where`, `sort` and countBy `field` name: `output` without its hidden fields.
 
-- A slug may not start with `_`: Lattice keeps those names for its own collections, such as `_outbox` and `_sequences`. `.collection()` throws on one, and on a `many()` relation's `through` too.
+- A slug may not start with `_`: Lattice keeps those names for its own collections, such as `_outbox` and `_sequences`. A slug may not end with `_versions` either, one of `reservedSlugSuffixes`. Each is a compile error and a throw at `.collection()`, and a throw for a `many()` relation's `through`.
 - `schema` is a `z.object()`. Unknown keys are stripped.
-- `id`, `createdAt`, `updatedAt`, `and` and `or` are reserved field names, listed in `reservedFields`. The tenant field may not be one either.
+- `id`, `createdAt`, `updatedAt`, `and`, `or` and `if` are reserved field names, listed in `reservedFields`, and so is any name that starts with `_`. The tenant field and a link field may not be one either.
 - No `z.date()` and no transforms, anywhere in the schema. Store ISO strings (`z.iso.datetime()`). Normalize in a `beforeChange` hook. `collection()` throws at definition time, and a top-level Date or reserved name fails to compile.
 - A field that may have no value is optional. A store keeps a value as JSON would: a key set to `undefined` is left out, at any depth, and an `undefined` array element is stored as `null` ([0059](../../docs/decisions/0059-stored-values-follow-json-for-undefined.md)). So `collection()` throws on a required key that takes `undefined`, at any depth, such as `z.unknown()`, `z.any()`, `z.custom()`, `z.void()`, `z.undefined()` or a union with `z.undefined()`: use `z.unknown().optional()`. It also throws on an array or tuple element that takes `undefined` and refuses `null`, such as `z.array(z.string().optional())`: use `.nullish()`. A default that replaces `undefined` is fine.
 - `createdAt` and `updatedAt` are ISO 8601 strings.
@@ -1848,6 +1848,18 @@ Returns a `Collection` with `slug`, `label`, `schema`, `tenant`, `indexes`, `out
 - `label: { singular: 'person', plural: 'people' }` says how the collection reads mid-sentence, in generated summaries and the admin. Without it, the label comes from the slug: `deal_stages` reads "deal stage" and "deal stages". Declare it when the slug's singular would be wrong, as for `people` or `news`. `labelOf(slug)` returns the label a slug gets.
 - A field's label in a client such as the admin is its name in words, or its JSON Schema `title`: `amount: z.number().meta({ title: 'Deal value' })`. Zod's `.meta()` reaches the catalog, OpenAPI and MCP.
 - `indexes` lists the indexes the store creates at startup, through `build().ensure()`: `[{ fields: { stage: 1, createdAt: -1 } }, { fields: { email: 1 }, unique: true }]`. Fields are named from the stored document, so the system fields and the tenant field count; any other name is a compile error and a throw. Key order is the index's order. `present: ['emails']` makes a unique index cover only rows where each listed field has a value: not missing or null, and for an array, an element that is neither null nor an array. So two contacts without emails, or two rows whose optional `externalId` is unset, do not clash. A row the index covers is keyed by every element, null included, as without `present`. `present` needs `unique: true`, and each listed field must be one of the index's. `id` needs no index. A tenanted collection's indexes usually lead with the tenant field, because every call filters by it; Lattice does not add it for you. A unique one must include it, anywhere in its keys. Without it, two tenants could not hold the same value, and a `CONFLICT` would tell one tenant what another holds. Leaving it out is a compile error and a throw.
+
+### Reserved names
+
+Lattice keeps these names for generated code it may add later ([0067](../../docs/decisions/0067-lattice-reserves-names-for-later-generated-code.md)). Putting one to use is then a minor release, not a breaking one.
+
+| Name | Kind | Kept for |
+| --- | --- | --- |
+| A name that starts with `_` | Field, tenant field, link field | Later system fields, such as a version number or a soft delete |
+| `if` | Field | A condition a client sends beside an update's or a delete's fields |
+| A slug that starts with `_` | Collection, `many()`'s `through` | Lattice's own collections, such as `_outbox` and `_sequences` |
+| A slug that ends with `_versions` | Collection, `many()`'s `through` | A collection's versions and drafts, and their operations, such as publishing a draft ([0052](../../docs/decisions/0052-versions-wait-for-a-product-that-needs-them.md)) |
+| `upsert` | Method or relation | A generated upsert operation |
 
 ### Catalog facts
 

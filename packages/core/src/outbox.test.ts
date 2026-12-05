@@ -659,6 +659,7 @@ describe('a slug that starts with "_"', () => {
     const schema = z.object({ name: z.string() });
     expect(() =>
       framework({ family: AppUseCase }).collection(
+        // @ts-expect-error "_outbox" starts with "_"
         collection('_outbox', { schema }),
         { access: allowAll },
       ),
@@ -672,6 +673,34 @@ describe('a slug that starts with "_"', () => {
         { access: allowAll },
       ),
     ).toThrow(`Lattice: "_sequences" starts with "_", ${message}`);
+  });
+});
+
+describe('a slug that ends with "_versions" (0067)', () => {
+  it('is refused, for a collection and for a join collection', () => {
+    const message = "which Lattice keeps for a collection's versions";
+    const schema = z.object({ name: z.string() });
+    expect(() =>
+      framework({ family: AppUseCase }).collection(
+        // @ts-expect-error "deals_versions" ends with "_versions"
+        collection('deals_versions', { schema }),
+        { access: allowAll },
+      ),
+    ).toThrow(`Lattice: "deals_versions" ends with "_versions", ${message}`);
+    expect(() =>
+      framework({ family: AppUseCase }).collection(
+        collection('people', {
+          schema,
+          relations: { tags: many('tags', { through: 'tag_versions' }) },
+        }),
+        { access: allowAll },
+      ),
+    ).toThrow(`Lattice: "tag_versions" ends with "_versions", ${message}`);
+    // Only the suffix: a slug that has "versions" elsewhere is fine.
+    framework({ family: AppUseCase }).collection(
+      collection('versions_log', { schema }),
+      { access: allowAll },
+    );
   });
 });
 

@@ -25,6 +25,29 @@ describe('collection()', () => {
       // @ts-expect-error or combines filters
       collection('a', { schema: z.object({ or: z.string() }) }),
     ).toThrow('"or" is a reserved field name');
+    expect(() =>
+      // @ts-expect-error if is kept for a condition beside an update's fields
+      collection('a', { schema: z.object({ if: z.string() }) }),
+    ).toThrow('"if" is a reserved field name');
+    expect(() =>
+      // @ts-expect-error a leading _ is kept for Lattice's system fields
+      collection('a', { schema: z.object({ _version: z.number() }) }),
+    ).toThrow('"_version" is a reserved field name');
+    expect(() =>
+      // @ts-expect-error the tenant follows the same rule
+      collection('a', {
+        schema: z.object({ name: z.string() }),
+        tenant: '_org',
+      }),
+    ).toThrow('tenant "_org" is stamped by Lattice');
+    expect(() =>
+      // @ts-expect-error if is reserved for the tenant too
+      collection('a', { schema: z.object({ name: z.string() }), tenant: 'if' }),
+    ).toThrow('tenant "if" is stamped by Lattice');
+    // An _ after the first character is fine.
+    expect(
+      collection('a', { schema: z.object({ deal_id: z.string() }) }).slug,
+    ).toBe('a');
   });
 
   it('rejects names a store would misread, at compile time and at runtime', () => {

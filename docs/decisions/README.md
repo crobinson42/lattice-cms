@@ -64,6 +64,7 @@ Read the decision rules in [AGENTS.md](../../AGENTS.md#decisions) before you rel
 | [0064](0064-a-hidden-field-is-the-servers-alone.md) | A hidden field is the server's alone | default | An app needs a field that no client reads but clients write, or the JSON Schema entry of a hidden field gets in a client's way. |
 | [0065](0065-a-transport-parses-input-once.md) | A transport parses input once | default | hexok lets a guard hand execute a parsed value, and a transport can say it already parsed the input. |
 | [0066](0066-access-is-not-exposure-and-the-list-is-a-literal.md) | Access is not exposure, and the operations list is a literal | default | An app needs a relation's `list` without `get`, or its `set` without `update`. Or an app needs an operation on one surface, such as `/rpc`, and off another. Or an app must build its list at runtime. |
+| [0067](0067-lattice-reserves-names-for-later-generated-code.md) | Lattice reserves names for later generated code | default | A planned feature needs a name this list does not hold, or an app needs a reserved name. |
 
 ## Proposed
 
