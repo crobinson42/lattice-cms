@@ -267,7 +267,7 @@ await store.stop()  // closes the client
 
 ### Writing a store adapter
 
-An adapter package imports `@latticecms/core/store`: `CollectionStore`, the port types (`StoredDoc`, `Patch`, `FindQuery`, `Page`, `Index`, `AnyWhere`, `FieldOps`), `stored`, which keeps a value as a store must (0059), and the cursor helpers (`orderOf(sort, optional)`, `after`, `encodeCursor`, `cursorValues`). It never gets the input schemas or the in-process matcher.
+An adapter package imports `@latticecms/core/store`: `CollectionStore`, the port types (`StoredDoc`, `Patch`, `FindQuery`, `Page`, `Index`, `AnyWhere`, `FieldOps`), `stored`, which keeps a value as a store must (0059), and the cursor helpers (`orderOf(sort, optional)`, `after`, `encodeCursor`, `cursorValues`). It never gets the input schemas or the in-process matcher. The port is outside semver until a second store ships; calling a store from app code is public (core's README, "Stability").
 
 - `FindQuery.optional` names the sort fields a document may lack, filled by core from the output schema ([0037](decisions/0037-an-optional-field-sorts-with-missing-values-last.md)). A store orders a document with no value (missing or null) for an optional key after every document with one, in either direction, and ties it with the others that lack one. Where no ascending key is optional, a plain sort is enough. A required key orders as before.
 
@@ -700,7 +700,7 @@ Phase 0 needed one ts-pf fix, released in 0.5.2: client input is typed by the sc
 
 ## Repository and packages
 
-The repo copies hexok and ts-pf tooling: npm workspaces, Turbo, Biome, Changesets, Vitest, TypeScript 6, Node 22+, ESM only, strict `tsconfig` with `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess`. Start with one package and add one only when a phase needs it.
+The repo copies hexok and ts-pf tooling: npm workspaces, Turbo, Biome, Changesets, Vitest, TypeScript 6 (CI also type-checks the built declarations and the crm on 5.9, which both apps use), Node 22+, ESM only, strict `tsconfig` with `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess`. Start with one package and add one only when a phase needs it.
 
 ```
 packages/
