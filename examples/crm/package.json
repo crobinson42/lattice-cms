@@ -59,7 +59,7 @@
     "@ts-pf/server": "^1.2.0",
     "@ts-pf/server-http": "^1.2.0",
     "@ts-pf/swr": "^1.2.0",
-    "hexok": "^2.2.8",
+    "hexok": "^2.3.1",
     "jose": "^6.2.18",
     "lucide-react": "^0.545.0",
     "react": "^19.3.1",

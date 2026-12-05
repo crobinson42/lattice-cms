@@ -20,7 +20,6 @@ export {
   type Collection,
   type CollectionEvent,
   collection,
-  type EventClassOf,
   type RelationsOf,
   reservedFields,
 } from './collection.js';

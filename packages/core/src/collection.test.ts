@@ -1,11 +1,7 @@
-import { Event } from 'hexok';
+import { Event, type EventClass } from 'hexok';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { z } from 'zod';
-import {
-  type CollectionEvent,
-  collection,
-  type EventClassOf,
-} from './index.js';
+import { type CollectionEvent, collection } from './index.js';
 
 describe('collection()', () => {
   it('rejects field names that collide, at compile time and at runtime', () => {
@@ -254,7 +250,7 @@ describe('event types', () => {
     const payload = z.object({ id: z.string() });
 
     expectTypeOf(Event('note.pinned', payload)).toEqualTypeOf<
-      EventClassOf<'note.pinned', typeof payload>
+      EventClass<'note.pinned', typeof payload>
     >();
     expectTypeOf(Notes.events.created).toEqualTypeOf<
       CollectionEvent<'created', 'notes', typeof shape, 'organizationId'>
