@@ -72,6 +72,29 @@ class OpenFile extends AppUseCase('files.open', {
   }
 }
 
+/** Adds a tag through its repo: tags expose no generated create. */
+class AddTag extends AppUseCase('tags.add', {
+  collection: Tags,
+  input: z.object({ name: z.string() }),
+  output: z.object({ id: z.string() }),
+  summary: 'Add a tag.',
+  effect: 'write',
+}) {
+  constructor(private readonly deps: { tags: Repo<typeof Tags> }) {
+    super();
+  }
+
+  async execute(
+    ctx: UseCase.Ctx<typeof AppUseCase>,
+    input: { name: string },
+  ): Promise<{ id: string }> {
+    // The create rule, though tags list no create (0066).
+    const scope = await ctx.access.scope(Tags, 'create', input);
+    const tag = await this.deps.tags.insert(input, scope);
+    return { id: tag.id };
+  }
+}
+
 class CreatePerson extends AppUseCase('people.create', {
   collection: People,
 }) {
@@ -423,16 +446,47 @@ describe('testing access and masking without find', () => {
   });
 });
 
+describe('access is not exposure (0066)', () => {
+  it('a write left out of operations keeps its access rule, which a method’s scope runs', async () => {
+    const built = framework({ family: AppUseCase })
+      .collection(Tags, {
+        access: {
+          read,
+          create: ({ actor: caller }) => caller.roles.includes('admin'),
+          add: () => true,
+        },
+        operations: ['find'],
+        methods: { add: AddTag },
+      })
+      .build({
+        store: new MemoryStore(),
+        events: { async publish(_event: object) {} },
+        methods: ({ repos }) => ({ tags: { add: new AddTag(repos) } }),
+      });
+    expect(Object.keys(built.app.tags).sort()).toEqual(['add', 'find']);
+    const as = (roles: string[]) =>
+      createLocalClient(built.app, {
+        context: { ...callContext(), actor: { userId: 'u1', roles } },
+      });
+    await expect(as([]).tags.add({ name: 'x' })).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+    const { id } = await as(['admin']).tags.add({ name: 'x' });
+    expect(await as([]).tags.find({})).toMatchObject({
+      docs: [{ id, name: 'x' }],
+    });
+  });
+});
+
 describe('type errors', () => {
-  it('an access function for an unlisted write; read is always a key', () => {
+  it('takes an access function for an unlisted write; read is always a key', () => {
     const app = framework({ family: AppUseCase });
     typeOnly(() => [
-      // @ts-expect-error "update" is not an action of tags
+      // Access is not exposure (0066): a method's scope reads it.
       app.collection(Tags, {
         access: { read, update: () => true },
         operations: ['find'],
       }),
-      // @ts-expect-error "create" is not an action of tags
       app.collection(Tags, { access: { create: () => true }, operations: [] }),
       app.collection(Tags, { access: { read }, operations: ['create'] }),
       app.collection(Tags, { access: { read }, operations: [] }),
@@ -476,6 +530,31 @@ describe('type errors', () => {
         operations: plain,
       }),
     );
+    const wide: readonly Action[] = ['find', 'get'];
+    const short = Math.random() > 0.5;
+    const optional: readonly ['find', 'get'?] = ['find'];
+    typeOnly(() => [
+      // @ts-expect-error operations must be one literal list
+      framework({ family: AppUseCase }).collection(Tags, {
+        access: { read },
+        operations: wide,
+      }),
+      // @ts-expect-error operations must be one literal list
+      framework({ family: AppUseCase }).collection(Tags, {
+        access: { read },
+        operations: short ? ['find'] : ['find', 'get'],
+      }),
+      // @ts-expect-error operations must be one literal list
+      framework({ family: AppUseCase }).collection(Tags, {
+        access: { read },
+        operations: ['find', ...(short ? (['get'] as const) : [])],
+      }),
+      framework({ family: AppUseCase }).collection(Tags, {
+        access: { read },
+        // @ts-expect-error an optional element may be undefined, not an Action
+        operations: optional,
+      }),
+    ]);
   });
 
   it('keeps the actor’s type in access functions beside a list', () => {
@@ -492,12 +571,10 @@ describe('type errors', () => {
     );
   });
 
-  it('an unlisted write in an access object shared by collections, or spread', () => {
+  it('takes an access object shared by collections, or spread, whatever the list', () => {
     const app = framework({ family: AppUseCase });
     typeOnly(() => [
-      // @ts-expect-error "create", "update" and "delete" are not actions of tags
       app.collection(Tags, { access: allowAll, operations: ['find', 'get'] }),
-      // @ts-expect-error "create", "update" and "delete" are not actions of tags
       app.collection(Tags, {
         access: { ...allowAll },
         operations: ['find', 'get'],
@@ -519,7 +596,6 @@ describe('type errors', () => {
         operations: ['get'],
         methods,
       }),
-      // @ts-expect-error "create" is not an action of files
       app.collection(Files, {
         access: { create: allow(() => true), open: allow(() => true) },
         operations: ['get'],

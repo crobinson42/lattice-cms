@@ -115,9 +115,9 @@ type Unknown<W, D> = W extends boolean
           ? Unknown<I, D>
           : never);
 
-type AccessError<R, M, C extends AnyCollection, K, Listed> =
+type AccessError<R, M, C extends AnyCollection, K> =
   | {
-      [A in keyof R]: A extends 'read' | (Listed & AccessAction) | keyof M
+      [A in keyof R]: A extends AccessAction | keyof M
         ? [Unknown<R[A], Doc<C>>] extends [never]
           ? never
           : `access.${A & string} filters on "${Unknown<R[A], Doc<C>> & string}", which ${C['slug']} does not have`
@@ -136,19 +136,19 @@ type Given<R, K> = string extends K ? keyof R : K;
 /**
  * Checks `.collection()`'s options: each `Where` names the collection's
  * fields, each key is an action or a method, and each method has a
- * function. `Listed` is the operations the collection exposes. `read` is
- * always a key, because populating a ref to the collection runs it (0048).
+ * function. Every action is a key, listed or not: a method that writes
+ * through a repo runs the write's rule (0066).
  * On the options object, not on `access`: a check on `access`
  * would depend on the functions it types, and `actor` would lose its type.
  * `K` is `access`'s keys, inferred apart from `R`: beside a method, a
  * generic helper's call leaves `R` uninferred, and each method would read as
  * having no function.
  */
-export type AccessCheck<R, M, C extends AnyCollection, K, Listed> = [
-  AccessError<R, M, C, K, Listed>,
+export type AccessCheck<R, M, C extends AnyCollection, K> = [
+  AccessError<R, M, C, K>,
 ] extends [never]
   ? unknown
-  : { readonly '~error': AccessError<R, M, C, K, Listed> };
+  : { readonly '~error': AccessError<R, M, C, K> };
 
 /**
  * The default adapter: the functions given at `.collection(C, { access })`.
