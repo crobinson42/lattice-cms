@@ -1,5 +1,11 @@
 # @latticecms/admin
 
+## 0.2.3
+
+### Patch Changes
+
+- [#88](https://github.com/crobinson42/lattice-cms/pull/88) [`3475c2b`](https://github.com/crobinson42/lattice-cms/commit/3475c2b7d66a1337466cfc37131333d33ba406e0) Thanks [@crobinson42](https://github.com/crobinson42)! - The README has a "Stability" section: the admin stays on 0.x after core's 1.0.
+
 ## 0.2.2
 
 ### Patch Changes

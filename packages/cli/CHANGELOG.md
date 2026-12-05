@@ -1,5 +1,17 @@
 # @latticecms/cli
 
+## 0.23.0
+
+### Minor Changes
+
+- [#88](https://github.com/crobinson42/lattice-cms/pull/88) [`3475c2b`](https://github.com/crobinson42/lattice-cms/commit/3475c2b7d66a1337466cfc37131333d33ba406e0) Thanks [@crobinson42](https://github.com/crobinson42)! - Takes core 0.25. The README has a "Stability" section: the cli stays on 0.x after core's 1.0.
+
+### Patch Changes
+
+- Updated dependencies [[`3475c2b`](https://github.com/crobinson42/lattice-cms/commit/3475c2b7d66a1337466cfc37131333d33ba406e0), [`3475c2b`](https://github.com/crobinson42/lattice-cms/commit/3475c2b7d66a1337466cfc37131333d33ba406e0)]:
+  - @latticecms/core@0.25.0
+  - @latticecms/store-mongo@0.26.0
+
 ## 0.22.0
 
 ### Minor Changes
