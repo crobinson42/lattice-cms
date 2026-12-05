@@ -323,6 +323,7 @@ MongoStoreCallError: MongoStore: insert users failed with MongoServerError (121)
 
 - The message has the Mongo command, the collection, and the driver's error name and code, if it has one. An error that is not the driver's or BSON's is `TypeError`, `RangeError` or `Error`, with no code. For `ensure()`, it has the index's fields too. For a commit, it says `transaction`. For code 171, it says `cannot index parallel arrays`, as `MemoryStore` does.
 - `driverError`, `code` and `errorLabels` are properties. There is no `cause` and no `errorResponse`.
+- A `transaction` whose commit result is unknown, such as after a lost connection or a write concern timeout, throws one with `errorLabels` including `UnknownTransactionCommitResult`, after the driver's own retries. The transaction may have committed. A throw without the label does not prove it did not. A single write outside a transaction may also have been written when it throws.
 - It is an ordinary `Error`, so a failed call is logged as an error and fails its spans, where a catalog error is a refusal. The class is not exported. Check `error.name === 'MongoStoreCallError'`.
 - In a transaction, `work` sees the `MongoStoreCallError`. When `work` throws that same error, the driver gets its own, so it retries as it would without Lattice. It does not retry for another error made from it, or for one from a second loaded copy of this package. What `work` throws comes out of `transaction` as it was, an app's own error too.
 - `start()` throws the driver's own error: it connects, and reads and writes no documents.

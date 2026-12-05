@@ -61,6 +61,7 @@ Read the decision rules in [AGENTS.md](../../AGENTS.md#decisions) before you rel
 | [0060](0060-the-app-declares-its-refusals.md) | The app declares its refusals | default | hexok gains a mark for an expected error, or an app needs one code of a catalog to be a refusal and the rest a failure. |
 | [0061](0061-repo-update-writes-its-patch-as-given.md) | Repo.update writes its patch as given | default | An app ships a bad stored document through `Repo.update` that a check could have caught without a read, or a store can check a merged document inside its write. |
 | [0062](0062-restrict-counts-every-row-inside-one-tenant-field.md) | `restrict` counts every row, inside one tenant field | default | An app needs a ref or many() between two tenant fields with its typing and population, or needs archived children to stop counting and cannot change its delete or its ref. |
+| [0063](0063-the-app-reruns-a-transaction-on-conflict.md) | The app reruns a transaction on CONFLICT | default | A second app writes the same rerun loop, or an app needs a rerun on something other than CONFLICT. |
 
 ## Proposed
 
