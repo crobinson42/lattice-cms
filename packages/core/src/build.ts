@@ -163,7 +163,7 @@ type RelationOp = (typeof relationOps)[number];
 
 /**
  * The operation each relation operation is exposed with: the one whose
- * access it runs (0048).
+ * access it runs (0066).
  */
 const exposedWith = {
   list: 'get',
@@ -412,6 +412,34 @@ type Unexposed<O, A extends Action> =
         ? `${R & string}.${Op}`
         : never;
     }[Exclude<keyof O, Action>];
+
+/** The listed operations: `Action` when all are, so declarations stay short. */
+type Listed<L extends readonly Action[]> = [Action] extends [L[number]]
+  ? Action
+  : L[number];
+
+/**
+ * Refuses an `operations` list that is not one literal: a widened
+ * `Action[]` has no tuple type, and a list chosen by a condition is a union
+ * of tuples. Either way the contract's types would hold operations that are
+ * not served, and answer 404.
+ */
+type LiteralCheck<L extends readonly Action[]> = number extends L['length']
+  ? LiteralError
+  : IsUnion<L> extends true
+    ? LiteralError
+    : unknown;
+
+type LiteralError = {
+  readonly '~error': 'operations must be one literal list, such as ["find", "get"] or a tuple declared `as const`, not a widened Action[] or a choice between lists';
+};
+
+/** Whether `T` is a union: a list chosen by a condition is one. */
+type IsUnion<T, U = T> = T extends unknown
+  ? [U] extends [T]
+    ? false
+    : true
+  : never;
 
 // An override of an operation that is not exposed would never run. A
 // rejected override adds a key its options lack, so the error names it.
@@ -1183,29 +1211,31 @@ export class Framework<
     O extends {
       [A in keyof O]: OverrideCheck<O[A], C, A, FamilyContext<Actor>>;
     } = Record<never, never>,
-    const A extends Action = Action,
+    // The listed operations, as a tuple: a widened `Action[]` would put
+    // every operation in the contract's types (LiteralCheck).
+    const L extends readonly Action[] = typeof actions,
   >(
     collection: C & SlugCheck<C, E> & TenantCheck<C, TenantFields>,
     options: {
       /**
        * Who may do what (0021): `read` (find, count, countBy, get, and
-       * populating a ref to this collection), each of `create`, `update` and
-       * `delete` that `operations` lists, and one per method. A missing
-       * function denies.
+       * populating a ref to this collection), `create`, `update` and `delete`,
+       * listed or not, and one per method. A missing function denies.
        */
       readonly access: AccessFns<Actor, R, C> & { readonly [P in K]: unknown };
       /**
-       * The generated operations clients can call (0048): all of them when
+       * The generated operations clients can call (0066): all of them when
        * left out, and none when empty. A relation's `list` is exposed with
        * `get`, and its `set` with `update`.
        */
-      readonly operations?: readonly A[];
+      readonly operations?: L;
       readonly methods?: M;
       readonly overrides?: O;
     } & FieldsOption<Actor, C> &
-      AccessCheck<R, M, C, K, A> &
+      AccessCheck<R, M, C, K> &
       CascadeOverrideCheck<C, O> &
-      ExposedCheck<C, O, A>,
+      ExposedCheck<C, O, L[number]> &
+      LiteralCheck<L>,
   ): Framework<
     Actor,
     D,
@@ -1214,7 +1244,7 @@ export class Framework<
         C['slug'],
         {
           collection: C;
-          operations: readonly A[];
+          operations: readonly Listed<L>[];
           methods: M;
           overrides: O;
         }
@@ -1407,7 +1437,7 @@ export class Framework<
           C['slug'],
           {
             collection: C;
-            operations: readonly A[];
+            operations: readonly Listed<L>[];
             methods: M;
             overrides: O;
           }

@@ -1,5 +1,6 @@
 ---
-status: accepted
+status: superseded
+superseded_by: 0066
 strength: default
 date: 2026-11-28
 revisit: An app needs a relation's `list` without `get`, or its `set` without `update`. Or an app needs an operation on one surface, such as `/rpc`, and off another.

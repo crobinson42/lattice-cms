@@ -48,7 +48,6 @@ Read the decision rules in [AGENTS.md](../../AGENTS.md#decisions) before you rel
 | [0045](0045-lattice-errors-are-final-at-the-client-boundary.md) | Lattice errors are final at the client boundary | default | An app needs a Lattice code to carry data of its own to its clients, and a declared app error cannot carry it. |
 | [0046](0046-a-grouped-count-is-its-own-operation.md) | A grouped count is its own operation | default | ts-pf can type a procedure's output from a scalar input, so `count` could take `groupBy` and still type both outputs exactly. |
 | [0047](0047-tenant-of-is-a-map-by-tenant-field.md) | `tenantOf` is a map by tenant field, and `tenancy.none` is no tenant | default | Support staff need to write across tenants, an app needs a bypass decided by something the actor cannot carry, or a second app needs restrict, cascade or nullify between two tenant fields. |
-| [0048](0048-a-collection-lists-the-operations-it-exposes.md) | A collection lists the generated operations it exposes | default | An app needs a relation's `list` without `get`, or its `set` without `update`. Or an app needs an operation on one surface, such as `/rpc`, and off another. |
 | [0049](0049-server-fields-are-listed-and-numbered-by-the-store.md) | Server fields are a list, and the store counts their numbers | default | An update override must set a server field and keep the generated update. Or an app needs a sequence that is not a field, such as one number across two collections. |
 | [0050](0050-events-can-be-stored-in-an-outbox-with-the-write.md) | Events can be stored in an outbox with the write | default | One relay cannot keep up, an app needs events in order, a collection lives in another store than one that a transaction writes, or apps compose use cases that each open a transaction. |
 | [0051](0051-store-errors-carry-no-values.md) | Store errors carry no values | default | The driver can leave values out of its errors, or an app must handle a driver error by more than its name, code and labels. |
@@ -64,6 +63,7 @@ Read the decision rules in [AGENTS.md](../../AGENTS.md#decisions) before you rel
 | [0063](0063-the-app-reruns-a-transaction-on-conflict.md) | The app reruns a transaction on CONFLICT | default | A second app writes the same rerun loop, or an app needs a rerun on something other than CONFLICT. |
 | [0064](0064-a-hidden-field-is-the-servers-alone.md) | A hidden field is the server's alone | default | An app needs a field that no client reads but clients write, or the JSON Schema entry of a hidden field gets in a client's way. |
 | [0065](0065-a-transport-parses-input-once.md) | A transport parses input once | default | hexok lets a guard hand execute a parsed value, and a transport can say it already parsed the input. |
+| [0066](0066-access-is-not-exposure-and-the-list-is-a-literal.md) | Access is not exposure, and the operations list is a literal | default | An app needs a relation's `list` without `get`, or its `set` without `update`. Or an app needs an operation on one surface, such as `/rpc`, and off another. Or an app must build its list at runtime. |
 
 ## Proposed
 
@@ -73,4 +73,4 @@ These are not decided yet. Treat them as context, not rules.
 | --- | --- | --- | --- |
 | [0058](0058-after-1-0-lattice-follows-semver.md) | After 1.0, Lattice follows semver | lock | An app needs a fix on an older major, or a major release comes more than about twice a year. |
 
-8 superseded records are history and not listed. Do not follow them.
+9 superseded records are history and not listed. Do not follow them.

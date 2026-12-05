@@ -365,10 +365,10 @@ export {
 - An operation left out does not exist for a client. It is not in the contract, `useCases`, the catalog, OpenAPI, MCP or the admin. Over HTTP it is the same `404` as an unknown procedure. On a local client the property is missing.
 - A relation's `list` is exposed with `get`, and its `set` with `update`: the operations whose access they run.
 - `operations: []` exposes only the methods. With no methods either, the collection has no slice. It is still registered.
-- `access` takes `read`, the listed `create`, `update` and `delete`, and the methods. Any other key is a compile error. `read` is always allowed: populating a ref to the collection uses it, and so does `ctx.access.scope(C, 'read')`.
+- `access` takes `read`, `create`, `update`, `delete` and the methods, whatever the list. Any other key is a compile error. Access says who may do a write by any path; the list says which procedures clients can call. A method or override that writes through a repo runs the write's rule with `ctx.access.scope(C, 'create', data)`, whether or not `create` is listed. `read` runs for populating a ref to the collection, too.
 - An override of an operation that is left out is a compile error and a throw at `.collection()`. So is a name that is not a generated operation.
-- Repos, refs, population, `onDelete`, events and methods do not change, and neither does a `read` scope. With the default access, `ctx.access.scope()` for a `create`, `update` or `delete` that is left out is `FORBIDDEN`. In a method, use the scope of the method's own name. A cascade deletes a collection's rows whether or not it exposes `delete`. Method names still may not be any generated operation's name.
-- Keep the list's literal types. Inline, they are kept. Declare a shared list with `as const`:
+- Repos, refs, population, `onDelete`, events, methods and scopes do not change. A scope for an action with no access function is `FORBIDDEN`, listed or not. A cascade deletes a collection's rows whether or not it exposes `delete`. Method names still may not be any generated operation's name.
+- The list is a literal. Inline, it is one. Declare a shared list with `as const`:
 
   ```ts
   import type { Action } from '@latticecms/core';
@@ -379,7 +379,7 @@ export {
   api.collection(Tags, { access: { read, update }, operations: [...reads, 'update'] });
   ```
 
-  Do not declare one as `Action[]`, or choose between lists with a condition. The type then holds more than the value does, such as all seven operations, so a client could compile a call that is a `404`. A test of the contract's runtime keys catches that, and the types cannot.
+  A list typed `Action[]`, or chosen with a condition, is a compile error: its type would hold more than the value, so a client could compile a call that is a `404`. So is a list passed through a generic helper, whose type Lattice cannot see; call `.collection()` with the list itself.
 
 Leaving an operation out removes its types too, such as `Contract['notes']['get']`. Use the output of an operation that is still exposed. If there is none, `Doc<C>` is the stored document and `ClientDoc<C>` the one a client receives. Neither has populated refs. Browser code imports them with `import type`.
 
@@ -538,7 +538,7 @@ expect(again.error.status).toBe(409);
 
 Access decides what a call may see and change. It is a filter in the query: Lattice never loads a row and then decides whether the caller may see it.
 
-`.collection(C, { access })` takes one function per action: `read` (find, count, countBy, get, and populating a ref to `C`), `create`, `update`, `delete`, and one per method. With `operations`, it takes only the writes that are listed; see [Exposing fewer operations](#exposing-fewer-operations).
+`.collection(C, { access })` takes one function per action: `read` (find, count, countBy, get, and populating a ref to `C`), `create`, `update`, `delete`, and one per method. It takes every write whatever `operations` lists, because a method or override that writes through a repo runs the write's rule; see [Exposing fewer operations](#exposing-fewer-operations).
 
 - Each function receives `{ actor }`, typed by the family's actor schema. `create` also receives `data`, its parsed input, which has no [server fields](#server-fields).
 - `read`, `update`, `delete` and a method return `boolean` or a `Where` on `C`'s documents, or a promise of one. `create` returns `boolean`.
@@ -2172,7 +2172,7 @@ it.each(storeCases.filter((c) => !c.needs?.includes('transactions')))('$name', (
 
 ### Other types
 
-- `Action` is the name of a generated operation, such as `'find'`. An app's declarations name it. A shared `operations` list is `as const satisfies readonly Action[]`, never declared as an `Action[]`.
+- `Action` is the name of a generated operation, such as `'find'`. An app's declarations name it. A shared `operations` list is `as const satisfies readonly Action[]`; a list typed `Action[]` is a compile error.
 - `Withheld` is `{ id: string }`: a populated document the caller may not read.
 - `LatticeMeta` is the `lattice` key of each procedure's meta; see [MCP and OpenAPI](#mcp-and-openapi).
 - `ClientDoc<C>` is a collection's document as a client receives it, each maskable field optional and each hidden field left out.
