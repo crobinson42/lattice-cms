@@ -354,9 +354,10 @@ Each `ref()` and `many()` declares `onDelete`: `restrict` (default), `cascade` o
 
 - The generated delete runs inside `store.transaction()`. MongoStore uses a transaction on a replica set, and otherwise runs in order with the parent last.
 - It plans first: every `restrict` child, however deep, is counted before any write, and one blocks the delete with `REFERENCED`. Then it nullifies, then deletes cascaded children deepest first, then the parent.
+- `restrict` counts every referring row in the parent's tenant, whatever the read filter hides, so an archived deal blocks deleting its company. An archived row can be restored, and would then refer to nothing ([0062](decisions/0062-restrict-counts-every-row-inside-one-tenant-field.md)).
 - `nullify` unsets an optional ref, nulls a nullable one, or pulls the id from an array. It is a compile error on a required ref. Arrays of refs cannot cascade.
 - Cascade recurses and stops at cycles. Each child emits its own `deleted` or `updated` event. With an outbox, all events are stored in the transaction. With a publisher, they publish after it commits.
-- The child steps are system work: they skip the caller's access functions. They carry the parent's tenant clause, so another tenant's row neither blocks nor is touched. A global parent's children are found across tenants. A `cascade` or `nullify` between two tenant fields throws at `build()`. So does a cascade from a tenanted collection to a global one, directly or through other global ones, if any tenanted collection refers to that global one, whatever that ref's `onDelete`. A cascade from a global parent fails at a tenanted row whose tenant is missing or not a string, if a tenanted collection refers to that row's collection ([0047](decisions/0047-tenant-of-is-a-map-by-tenant-field.md)).
+- The child steps are system work: they skip the caller's access functions. They carry the parent's tenant clause, so another tenant's row neither blocks nor is touched. A global parent's children are found across tenants. Any `onDelete` between two tenant fields throws at `build()`, `restrict` included: the parent's clause cannot check a field that holds another kind of id ([0062](decisions/0062-restrict-counts-every-row-inside-one-tenant-field.md)). So does a cascade from a tenanted collection to a global one, directly or through other global ones, if any tenanted collection refers to that global one, whatever that ref's `onDelete`. A cascade from a global parent fails at a tenanted row whose tenant is missing or not a string, if a tenanted collection refers to that row's collection ([0047](decisions/0047-tenant-of-is-a-map-by-tenant-field.md)).
 - A cascade never bypasses a soft delete: a collection that overrides `delete` cannot have a `cascade` ref.
 - An override of `delete`, and `Repo.remove`, do not run `onDelete`.
 - Different stores (later phases): `restrict` is checked before the delete; `cascade` and `nullify` run in an event handler on `<parent>.deleted`. They are eventually consistent and must be idempotent.
@@ -614,9 +615,7 @@ What the built system does not do yet, or does with a known gap. Each is a candi
 
 - **Relations.**
   - A collection cannot relate to itself with `many()`; it is a compile error.
-  - `restrict` counts every child row, including soft-deleted ones, so an archived deal still blocks deleting its company.
   - Population is one level deep, and `find` populates refs only.
-  - `restrict` between two tenant fields counts only rows whose tenant id equals the parent's. When the fields hold different kinds of id, it counts none if the two kinds never share a value, so the delete leaves refs dangling. If they can, another tenant's row can block the delete. An app handles `<parent>.deleted` instead.
 - **Repos.** `Repo.update` writes its patch as given and does not re-validate the merged document, as generated update does ([0061](decisions/0061-repo-update-writes-its-patch-as-given.md)). The app checks what its own server code writes.
 - **Stores.**
   - `MemoryStore` runs transactions one at a time. A call on the root store sees a transaction's writes before the commit, and does not wait for a row the transaction wrote, so a rollback can restore a row over it.

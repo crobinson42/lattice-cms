@@ -443,13 +443,18 @@ describe('two tenant fields', () => {
     schema: z.object({ title: z.string() }),
     tenant: 'organizationId',
   });
+  // A plain id: a ref between two tenant fields throws at build() (0062).
   const Applications = collection('applications', {
-    schema: z.object({ jobId: ref('jobs') }),
+    schema: z.object({ jobId: z.string() }),
     tenant: 'professionalId',
   });
   const Bookmarks = collection('bookmarks', {
-    schema: z.object({ jobId: ref('jobs') }),
+    schema: z.object({ jobId: z.string() }),
     tenant: 'professionalId',
+  });
+  // A global collection may refer to a tenanted one.
+  const Listings = collection('listings', {
+    schema: z.object({ jobId: ref('jobs') }),
   });
   function marketplace() {
     const asked: string[] = [];
@@ -491,6 +496,7 @@ describe('two tenant fields', () => {
       .collection(Jobs, { access })
       .collection(Applications, { access })
       .collection(Bookmarks, { access })
+      .collection(Listings, { access })
       .collection(Labels, { access })
       .build({
         store: new MemoryStore(),
@@ -553,13 +559,13 @@ describe('two tenant fields', () => {
   it('a populated ref into a collection with none is withheld', async () => {
     const { both, pro } = marketplace();
     const job = await both.jobs.create({ title: 'Nurse' });
-    const { id } = await both.applications.create({ jobId: job.id });
+    const { id } = await both.listings.create({ jobId: job.id });
 
+    expect((await pro.listings.get({ id, populate: ['jobId'] })).jobId).toEqual(
+      { id: job.id },
+    );
     expect(
-      (await pro.applications.get({ id, populate: ['jobId'] })).jobId,
-    ).toEqual({ id: job.id });
-    expect(
-      (await both.applications.get({ id, populate: ['jobId'] })).jobId,
+      (await both.listings.get({ id, populate: ['jobId'] })).jobId,
     ).toMatchObject({ title: 'Nurse' });
   });
 
@@ -632,18 +638,7 @@ describe('two tenant fields', () => {
     expect(new Set(asked)).toEqual(new Set(['professionalId']));
   });
 
-  it('a restrict does not see a row of another tenant field', async () => {
-    const { org, repos } = marketplace();
-    const job = await org.jobs.create({ title: 'Nurse' });
-    const p1 = tenancy.scope(Bookmarks, 'p1');
-    const bookmark = await repos.bookmarks.insert({ jobId: job.id }, p1);
-
-    await org.jobs.delete({ id: job.id });
-
-    expect(await repos.bookmarks.get(bookmark.id, p1)).toEqual(bookmark);
-  });
-
-  it('a cascade or nullify between two tenant fields throws at build()', () => {
+  it('any onDelete between two tenant fields throws at build()', () => {
     const events = { async publish(_event: object) {} };
     const store = new MemoryStore();
     const Two = family({
@@ -671,6 +666,12 @@ describe('two tenant fields', () => {
         jobs: many('jobs', { through: 'skill_jobs', onDelete: 'cascade' }),
       },
     });
+    // restrict is the default. Its count would take the job's organization
+    // id as a professional id, match nothing, and leave the ref dangling.
+    const Bookings = collection('bookings', {
+      schema: z.object({ jobId: ref('jobs') }),
+      tenant: 'professionalId',
+    });
     const app = framework({ family: Two }).collection(Jobs, { access: {} });
 
     expect(() =>
@@ -679,54 +680,24 @@ describe('two tenant fields', () => {
       '"shifts.jobId" cannot cascade: "shifts" is tenanted by "professionalId" and "jobs" by "organizationId"',
     );
     expect(() =>
+      app.collection(Bookings, { access: {} }).build({ store, events }),
+    ).toThrow(
+      '"bookings.jobId" cannot restrict: "bookings" is tenanted by "professionalId" and "jobs" by "organizationId", and onDelete stays inside one tenant. If both hold the same tenant id, use one field name. Otherwise store the id without ref() or many(), and handle "jobs.deleted" in an event handler',
+    );
+    expect(() =>
       app.collection(Reminders, { access: {} }).build({ store, events }),
     ).toThrow('"reminders.jobId" cannot nullify');
     expect(() =>
       app.collection(Skills, { access: {} }).build({ store, events }),
     ).toThrow('"skills.jobs" ("skill_jobs.jobsId") cannot cascade');
-  });
-
-  it('two names for one kind of tenant keep restrict inside it', async () => {
-    const Projects = collection('projects', {
+    const Teams = collection('teams', {
       schema: z.object({ name: z.string() }),
-      tenant: 'organizationId',
+      tenant: 'professionalId',
+      relations: { jobs: many('jobs', { through: 'team_jobs' }) },
     });
-    const Tasks = collection('tasks', {
-      schema: z.object({ projectId: ref('projects') }),
-      tenant: 'orgId',
-    });
-    const access = { read: () => true, create: () => true, delete: () => true };
-    const { app, repos } = framework({
-      family: family({
-        actor: z.object({ userId: z.string(), org: z.string() }),
-        actorId: (actor) => actor.userId,
-        tenantOf: {
-          organizationId: (actor) => actor.org,
-          orgId: (actor) => actor.org,
-        },
-      }),
-    })
-      .collection(Projects, { access })
-      .collection(Tasks, { access })
-      .build({
-        store: new MemoryStore(),
-        events: { async publish(_event: object) {} },
-      });
-    const org = createLocalClient(app, {
-      context: {
-        actor: { userId: 'a', org: 'o1' },
-        logger: new MemoryLogger(),
-      },
-    });
-    const { id } = await org.projects.create({ name: 'Site' });
-    const own = await org.tasks.create({ projectId: id });
-    const o2 = tenancy.scope(Tasks, 'o2');
-    const other = await repos.tasks.insert({ projectId: id }, o2);
-
-    expect(await codeOf(org.projects.delete({ id }))).toBe('REFERENCED');
-    await repos.tasks.remove(own.id, unscoped);
-    await org.projects.delete({ id });
-    expect(await repos.tasks.get(other.id, o2)).toEqual(other);
+    expect(() =>
+      app.collection(Teams, { access: {} }).build({ store, events }),
+    ).toThrow('"teams.jobs" ("team_jobs.jobsId") cannot restrict');
   });
 
   it.each(['restrict', 'cascade', 'nullify'] as const)(

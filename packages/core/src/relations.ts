@@ -357,8 +357,9 @@ function quoted({ collection, ref, relation }: Referrer): string {
  * Who refers to each collection among `collections`. Two shapes throw,
  * because onDelete stays inside the parent's tenant (0028, 0047):
  *
- * - A cascade or nullify between two tenant fields. The other field may hold
- *   another kind of id, so it would match nothing and leave orphans.
+ * - Any onDelete between two tenant fields, restrict included (0062). The
+ *   other field may hold another kind of id, so the parent's clause would
+ *   match nothing: a restrict would pass and leave the ref dangling.
  * - A cascade from a tenanted collection to a global one, directly or
  *   through other global ones, when a tenanted collection refers to that
  *   global one. A global document has no tenant to pass on, so the last step
@@ -386,13 +387,12 @@ export function referrersOf(collections: readonly AnyCollection[]): Referrers {
       const referrer: Referrer = { collection, ref, relation };
       const parent = tenants.get(ref.slug);
       if (
-        ref.onDelete !== 'restrict' &&
         parent !== undefined &&
         collection.tenant !== undefined &&
         parent !== collection.tenant
       ) {
         throw new Error(
-          `Lattice: ${quoted(referrer)} cannot ${ref.onDelete}: "${collection.slug}" is tenanted by "${collection.tenant}" and "${ref.slug}" by "${parent}", and onDelete stays inside one tenant. If both hold the same tenant id, use one field name. Otherwise use restrict, and handle "${ref.slug}.deleted" in an event handler`,
+          `Lattice: ${quoted(referrer)} cannot ${ref.onDelete}: "${collection.slug}" is tenanted by "${collection.tenant}" and "${ref.slug}" by "${parent}", and onDelete stays inside one tenant. If both hold the same tenant id, use one field name. Otherwise store the id without ref() or many(), and handle "${ref.slug}.deleted" in an event handler`,
         );
       }
       const list = referrers.get(ref.slug) ?? [];
