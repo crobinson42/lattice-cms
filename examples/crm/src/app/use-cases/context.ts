@@ -30,6 +30,9 @@ export const actorSchema = z.union([memberSchema, supportSchema]);
 
 export type Actor = z.output<typeof actorSchema>;
 
+/** What an edge passes: the schema's input, which Lattice parses once per call. */
+export type ActorInput = z.input<typeof actorSchema>;
+
 /** The app's one use case family. Generated and hand-written use cases share it. */
 export const AppUseCase = family({
   actor: actorSchema,

@@ -173,6 +173,9 @@ export const actorSchema = z.union([memberSchema, supportSchema]);
 
 export type Actor = z.output<typeof actorSchema>;
 
+/** What an edge passes: the schema's input, which Lattice parses once per call. */
+export type ActorInput = z.input<typeof actorSchema>;
+
 /** The app's one use case family. Generated and hand-written use cases share it. */
 export const AppUseCase = family({
   actor: actorSchema,
@@ -190,14 +193,14 @@ export type AppCtx = UseCase.Ctx<typeof AppUseCase>;
 
 `family({ actor, actorId, tenantOf?, refusals? })` builds a hexok `UseCase.context` family.
 
-A caller passes `{ actor, logger }` (`CallContext<Actor>`): the actor, and a `@hexok/logger` `Logger` for the call. Lattice adds `access`, the call's access, so a use case receives `{ actor, logger, access }` (`FamilyContext<Actor>`).
+A caller passes `{ actor, logger }` (`CallContext<ActorInput>`): the actor as the schema's input, and a `@hexok/logger` `Logger` for the call. Lattice parses the actor once per call and adds `access`, the call's access, so a use case receives `{ actor, logger, access }` (`FamilyContext<Actor>`) with the parsed actor. A transform runs once, and a field with a default can be left out. `ActorInput` is the app's own `z.input<typeof actorSchema>`; for a schema with no transform or default it equals `Actor`.
 
 - Before `execute`, the actor must parse against `actor`, the input against the use case's `input` static, and access must allow the use case's action. A bad actor is `UNAUTHORIZED`, bad input is `VALIDATION`, and a refusal is `FORBIDDEN`.
 - The actor is parsed once per call, and everything after sees the parsed value: access functions, `tenantOf`'s entries, `actorId`, log lines, `execute`'s `ctx.actor` and events. Keys the schema strips never reach them, and a transform's output does. Make an actor union of `z.strictObject`s when a key changes meaning, such as a `support` flag, so an actor that mixes the shapes is refused rather than read as one of them.
 - `actorId` names the id that log lines and collection events carry. The family exposes `actor`, `actorId` and `tenantOf`, so hand-written code calls `AppUseCase.actorId(ctx.actor)`.
 - `tenantOf` is a map keyed by tenant field. Each entry returns the actor's tenant id, `tenancy.bypass` or `tenancy.none`. Each tenanted collection's field needs an entry; see [Tenancy](#tenancy).
 - `refusals` lists the app's hexok `Errors` catalogs whose members are refusals, such as `[DomainError]`. A refusal is logged at info, and its span's status stays unset. A `LatticeError` and a hexok `VALIDATION` always are refusals. Any other error is a failure, logged at error, a member of an unlisted catalog included. A library's catalog, such as `MongoStoreError`, names the app's mistakes, so it stays off the list. hexok has no mark for an expected error, so the app says which ones are.
-- List each catalog that `errors.map` sends to clients. A member of one the family does not list still reaches the client with its code, but its log line and both spans record a failure.
+- List each catalog that `errors.map` sends to clients, and only a catalog that a Lattice use case throws on purpose for the caller. A wiring guard, such as a missing dependency, is a failure. A member of a catalog the family does not list still reaches the client with its code, but its log line and both spans record a failure.
 - Every call writes one line through a child of `ctx.logger` with `collection`, `action`, `actorId`, `tenantId` (or `tenancy: 'bypass'` or `'none'`), `outcome` and `durationMs`. The tenant is the one for the call's own collection. No other entry of `tenantOf` runs for the line, and a call on a global collection has no tenant in it.
 - A hand-written use case extends the family with a `collection` static, and `input` and `output` schemas for a method. Its token is `<slug>.<name>`.
 - A method also says what it does, in `summary`, and how it affects data, in `effect`: `read`, `write` or `destructive`. They become its procedure's `docs` and `mcp` meta, so MCP tools, OpenAPI and the admin describe it from one place. An override declares neither: it keeps the meta of the operation it replaces.
@@ -216,7 +219,7 @@ export class CloseDeal extends AppUseCase('deals.close', {
 }) {
 ```
 
-`FamilyContext<Actor>` is the context type a use case receives, and `CallContext<Actor>` the one a caller passes. `Family<Actor, TenantFields>` is the family's type; `TenantFields` is the keys of `tenantOf`.
+`FamilyContext<Actor>` is the context type a use case receives, and `CallContext<ActorInput>` the one a caller passes. `Family<Actor, TenantFields, ActorInput>` is the family's type; `TenantFields` is the keys of `tenantOf`, and `ActorInput` defaults to `Actor`.
 
 ### The framework
 
@@ -441,7 +444,7 @@ export type CrmApp = ReturnType<typeof createApp>;
 - `app` adds a fresh `access` to each call's context. A direct caller gets one from `context()`. Access answers are kept on the context, so make one per call or per job.
 - `events` is a publisher or `outbox(catalog)`. It must take every collection's events. One that cannot is a compile error that names each refused token. When it may be either, both are checked.
 - Await `ensure()` after the store has started, after migrations and before serving, as the CRM's [`server.ts`](#build) does. `ensure()` never drops or changes an index. To change one, a migration drops the old one, then `ensure()` creates the declared one. An existing index that differs from the declared one makes `ensure()` throw, naming the collection and the fields; the store's README says how it matches them. A migration that needs an index to run fast creates that index itself.
-- `Framework<Actor, D, E, TenantFields>` is the definition's type.
+- `Framework<Actor, D, E, TenantFields, ActorInput>` is the definition's type. Name it by reference, as `typeof app`; its parameters are not part of the API.
 
 #### An override that adds a rule
 
@@ -934,7 +937,7 @@ export function actorContext(deps: HttpDeps) {
     request: Request,
     logger: Logger,
     edge: Edge,
-  ): Promise<CallContext<Actor>> => {
+  ): Promise<CallContext<ActorInput>> => {
     if (deps.support.has(userId)) {
       return { actor: { userId, support: true }, logger };
     }
@@ -1088,9 +1091,9 @@ export const authContract = router({
 
 ### Mounting beside other routers
 
-`build().app` is a ts-pf router whose context is `CallContext<Actor>`. It nests in a router whose context has at least that. A router with no context can sit beside it there, but one handler then serves both, and builds an actor for every call to either.
+`build().app` is a ts-pf router whose context is `CallContext<ActorInput>`. It nests in a router whose context has at least that. A router with no context can sit beside it there, but one handler then serves both, and builds an actor for every call to either.
 
-A router with no context cannot hold the app. With the implementer's `router()`, that is a compile error. Do not cast it away: the app's calls would have no actor. A plain object of routers has no such check. Give each its own `FetchHandler` and prefix, and check `matched` after each, as the crm does for `/rpc` and `/auth` in [`handler.ts`](../../examples/crm/src/servers/http/handler.ts). If you do give a handler a plain object, set its context type: `FetchHandler<CallContext<Actor>>`.
+A router with no context cannot hold the app. With the implementer's `router()`, that is a compile error. Do not cast it away: the app's calls would have no actor. A plain object of routers has no such check. Give each its own `FetchHandler` and prefix, and check `matched` after each, as the crm does for `/rpc` and `/auth` in [`handler.ts`](../../examples/crm/src/servers/http/handler.ts). If you do give a handler a plain object, set its context type: `FetchHandler<CallContext<ActorInput>>`.
 
 - **Use prefixes where none starts with another**, such as `/rpc` and `/auth`. Once its prefix matches, a handler answers every request under it, with a 404 for a procedure it does not have and a 405 for a method it does not take. It never passes one on.
 - **If one prefix is inside another, try the longer one first.** With `/rpc` first, `/rpc/public/ping` is a 404 from the app. With `/rpc/public` first, it reaches the public router. A procedure of the app under `public` is then never reached.
@@ -1548,7 +1551,7 @@ const signedInOnly: HandlerPlugin = {
 };
 
 // Only this procedure. Any other is a 404, before its body is decoded.
-const uploads = new FetchHandler<CallContext<Actor>>(
+const uploads = new FetchHandler<CallContext<ActorInput>>(
   { files: { upload: app.files.upload } },
   {
     codec: new MultipartCodec({ maxFiles: 1, maxFileSize }),
@@ -1561,7 +1564,7 @@ const uploads = new FetchHandler<CallContext<Actor>>(
 );
 ```
 
-Keep the `CallContext<Actor>`: a plain object of procedures has no context type of its own, so without it `handle` would take any context. `uploads` takes the same `context` as `/rpc`, which checks the session again and builds the actor. The client uses `new FetchLink({ url: '/uploads', codec: new MultipartCodec(), headers })`, only for this call. Give it the same `headers` or `fetch` as the `/rpc` link, with the organization if the app sends one. Without them, a caller with a bearer token is refused. Install `@ts-pf/file` at the same version as the app's other `@ts-pf/*` packages.
+Keep the `CallContext<ActorInput>`: a plain object of procedures has no context type of its own, so without it `handle` would take any context. `uploads` takes the same `context` as `/rpc`, which checks the session again and builds the actor. The client uses `new FetchLink({ url: '/uploads', codec: new MultipartCodec(), headers })`, only for this call. Give it the same `headers` or `fetch` as the `/rpc` link, with the organization if the app sends one. Without them, a caller with a bearer token is refused. Install `@ts-pf/file` at the same version as the app's other `@ts-pf/*` packages.
 
 - **The handler reads the body before it builds the context.** There is no actor yet, so without `signedInOnly` anyone can make the server read up to `maxBodySize`, even with no session. `isSignedIn` is the app's own function. It checks the session, not only that a header is there, and reads only the headers. If browsers on another origin call this, list `CORSPlugin` first.
 - **If the session is in a cookie, also check `Origin` in `onRequest`, on every handler.** Allow only a list of origins: the app's, and any other front end that you trust. Refuse `null`. Choose what to do when there is no `Origin`: browsers send one with a POST, but other clients may not. A form on another site can send multipart or `text/plain` with no preflight. A handler for JSON reads `text/plain` too. `SameSite` cookies stop many of these requests, but not all. A bearer token that the client adds itself is not sent this way.
@@ -1700,7 +1703,7 @@ The crm turns the contract into MCP tools with `@ts-pf/mcp`. Every tool describe
 
 ```ts
 // examples/crm/src/servers/mcp/toolset.ts
-const tk = createToolkit(contract).$context<CallContext<Actor>>();
+const tk = createToolkit(contract).$context<CallContext<ActorInput>>();
 
 /**
  * The API's procedures as MCP tools, each named by its path. Every one

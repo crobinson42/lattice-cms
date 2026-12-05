@@ -1,7 +1,7 @@
 import { bearerToken } from '@hexok/auth';
 import type { Logger } from '@hexok/logger';
 import { type CallContext, LatticeError, unscoped } from '@latticecms/core';
-import type { Actor } from '../../app/use-cases/context.js';
+import type { ActorInput } from '../../app/use-cases/context.js';
 import type { HttpDeps } from './handler.js';
 import { organizationHeader } from './headers.js';
 
@@ -53,7 +53,7 @@ export function actorContext(deps: HttpDeps) {
     request: Request,
     logger: Logger,
     edge: Edge,
-  ): Promise<CallContext<Actor>> => {
+  ): Promise<CallContext<ActorInput>> => {
     if (deps.support.has(userId)) {
       return { actor: { userId, support: true }, logger };
     }

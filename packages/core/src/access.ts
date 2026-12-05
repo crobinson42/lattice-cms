@@ -268,15 +268,20 @@ export class CallAccess {
   ) {}
 
   /**
-   * Whether `access` is a call's access whose actor parsed, and `actor` is
-   * that parsed value. A context made any other way, or whose actor was
-   * swapped after the parse, is refused.
+   * Whether `ctx.access` is a call's access whose actor parsed, and
+   * `ctx.actor` is that parsed value. A context made any other way, or whose
+   * actor was swapped after the parse, is refused. It reads `ctx.actor` only
+   * after the parse succeeded: on a failed one, reading it throws.
    */
-  static parsed(access: unknown, actor: unknown): boolean {
+  static parsed(ctx: {
+    readonly access: unknown;
+    readonly actor: unknown;
+  }): boolean {
+    const { access } = ctx;
     return (
       access instanceof CallAccess &&
       access.actor.ok &&
-      access.actor.value === actor
+      access.actor.value === ctx.actor
     );
   }
 
@@ -434,16 +439,21 @@ export class CallAccess {
  * family's schema, and everything downstream gets the parsed value: access
  * functions, `tenantOf`, `actorId`, the log lines, `execute` and events. So
  * a key the schema strips, or a value it transforms, never reaches them.
- * An actor that does not parse is kept as given, and the family's first
- * guard refuses the call before anything reads it.
+ * An actor that does not parse gives a context whose actor throws
+ * UNAUTHORIZED, and the family's first guard refuses the call before
+ * anything reads it.
  */
-export function familyContext<Actor>(
+export function familyContext<Actor, ActorInput>(
   access: Access<Actor>,
-  base: CallContext<Actor>,
-  family: Pick<Family<Actor>, 'actor' | 'actorId' | 'tenantOf'>,
+  base: CallContext<ActorInput>,
+  family: Pick<
+    Family<Actor, string, ActorInput>,
+    'actor' | 'actorId' | 'tenantOf'
+  >,
 ): FamilyContext<Actor> {
   const parsed = validate(family.actor, base.actor);
-  const actor = parsed.ok ? parsed.value : base.actor;
+  if (!parsed.ok) return unparsedContext(base);
+  const actor = parsed.value;
   const { logger } = base;
   const caller: Caller = {
     check: (collection, action, data) =>
@@ -467,9 +477,29 @@ export function familyContext<Actor>(
   return {
     ...base,
     actor,
+    access: new CallAccess(caller, { ok: true, value: actor }),
+  };
+}
+
+/**
+ * The context of a call whose actor did not parse. The family's first guard
+ * refuses it UNAUTHORIZED before anything runs, so it has no actor to give:
+ * reading the actor, or asking its access anything, throws the same.
+ */
+function unparsedContext<Actor>(
+  base: CallContext<unknown>,
+): FamilyContext<Actor> {
+  const refuse = (): never => {
+    throw LatticeError.UNAUTHORIZED();
+  };
+  return {
+    ...base,
+    get actor(): Actor {
+      return refuse();
+    },
     access: new CallAccess(
-      caller,
-      parsed.ok ? { ok: true, value: actor } : { ok: false },
+      { check: refuse, tenant: refuse, bypassed: refuse, readable: refuse },
+      { ok: false },
     ),
   };
 }
