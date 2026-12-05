@@ -838,7 +838,11 @@ describe('null in a patch clears an optional field', () => {
   });
 
   it('shows null only on the fields it clears, in JSON Schema and in types', () => {
-    const { update } = operations(Contacts.schema, Contacts.output);
+    const { update } = operations(
+      Contacts.schema,
+      Contacts.output,
+      Contacts.output,
+    );
     expect(z.toJSONSchema(update.input, { io: 'input' })).toMatchObject({
       properties: {
         name: { type: 'string' },
@@ -871,8 +875,16 @@ describe('caller input types', () => {
   }
 
   it('find’s input schema carries the default sort and limit', () => {
-    const first = operations(Notes.schema, Notes.output).find.input.parse({});
-    const second = operations(Notes.schema, Notes.output).find.input.parse({});
+    const first = operations(
+      Notes.schema,
+      Notes.output,
+      Notes.output,
+    ).find.input.parse({});
+    const second = operations(
+      Notes.schema,
+      Notes.output,
+      Notes.output,
+    ).find.input.parse({});
     expect(first).toEqual({ sort: ['-createdAt'], limit: 20 });
     // Each parse gets its own array, so a caller that mutates one changes no other.
     expect(first.sort).not.toBe(second.sort);

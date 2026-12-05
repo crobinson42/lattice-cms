@@ -11,10 +11,12 @@
 // procedure is (variant - base) / procedures.
 //
 // It fails when, from N = 6 to N = 24:
-// - a read's cost grows by more than the ratio measured on 2026-11-25
-//   (5,639 / 3,565 = 1.58) plus 10%. A populated read costs about 115 more
-//   instantiations for every collection already in the app, through the
-//   entries map its types carry (see architecture.md, Known limits);
+// - a read's cost grows by more than 127 instantiations per added collection:
+//   the 115 measured on 2026-12-04 ((5,651 - 3,580) / 18), plus 10%. A
+//   populated read costs that much more for every collection already in the
+//   app, through the entries map its types carry (see architecture.md, Known
+//   limits). It bounds the growth, not a ratio, so a cheaper read at N = 6
+//   does not fail it;
 // - a write's cost grows by more than 10%: writes do not depend on N.
 //
 // It needs core built (npm run build, or type-check, which builds first). It
@@ -25,7 +27,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 const sizes = [6, 24];
-const readBound = (5639 / 3565) * 1.1;
+const readBound = 115 * 1.1;
 const writeBound = 1.1;
 
 const core = new URL('../', import.meta.url);
@@ -148,18 +150,21 @@ try {
 }
 
 const [small, large] = sizes;
-const readRatio = per[large].read / per[small].read;
+// A read's growth per added collection, and a write's ratio.
+const readGrowth = (per[large].read - per[small].read) / (large - small);
 const writeRatio = per[large].write / per[small].write;
-const row = (what, ratio, bound) =>
+const row = (what, measure, value, bound) =>
   `${what.padEnd(6)} ${String(Math.round(per[small][what])).padStart(6)} ${String(
     Math.round(per[large][what]),
-  ).padStart(
-    7,
-  )} ${ratio.toFixed(2).padStart(7)} ${bound.toFixed(2).padStart(7)}`;
-console.log(`per procedure  N=${small}  N=${large}   ratio   bound`);
-console.log(row('read', readRatio, readBound));
-console.log(row('write', writeRatio, writeBound));
-if (readRatio > readBound || writeRatio > writeBound) {
+  ).padStart(7)}  ${measure.padEnd(10)} ${value.toFixed(2).padStart(7)} ${bound
+    .toFixed(2)
+    .padStart(7)}`;
+console.log(
+  `per procedure  N=${small}  N=${large}  measure      value   bound`,
+);
+console.log(row('read', 'growth/N', readGrowth, readBound));
+console.log(row('write', 'ratio', writeRatio, writeBound));
+if (readGrowth > readBound || writeRatio > writeBound) {
   console.error(
     'type-cost: a procedure costs more per collection than it did; see the top of packages/core/scripts/type-cost.mjs',
   );

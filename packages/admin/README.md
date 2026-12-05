@@ -165,6 +165,7 @@ After a write, the admin refetches what the write could have changed: the collec
 The server decides what a caller sees, and the admin shows what it is sent:
 
 - A field withheld from the caller is absent from the document and from the list's columns. A field rule is per caller, not per document, so a maskable field that no loaded document carries is withheld from this caller.
+- A hidden field (`collection({ hidden })`) never reaches a client. The admin has no column, filter or form field for it.
 - A filter or sort on a withheld field is refused as `VALIDATION`. The admin shows the server's message at that filter or column.
 - A `VALIDATION` on a write shows each issue at the field its path names, and any other issue in the form's alert. The admin does not validate before the server does.
 - Any other refusal, such as `FORBIDDEN`, `NOT_FOUND`, `CONFLICT` or an app's declared error, shows its code and message. A missing document shows not-found.

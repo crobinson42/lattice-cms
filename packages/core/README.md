@@ -750,7 +750,7 @@ The server sets it in one of these ways:
 - `.collection()` throws when it exposes `create`, a server field is required, and there is no default, override of `create` or `beforeChange` to set it.
 - On update, a `beforeChange` that returns only the fields it knows does not remove a server field. Return `undefined` for an optional one to remove it. Return a changed object or list as a new one: a change made inside the old one is kept.
 - A collection that clients never create in can have server fields too. The crm's activities have `serverFields: ['authorId']`: `activities.log` sets the author, and `activities.update` cannot change it.
-- Server fields are not hidden. To withhold one, add it to `maskable` too; see [Field masking](#field-masking).
+- Server fields are not hidden. To withhold one from some callers, add it to `maskable` too; see [Field masking](#field-masking). To withhold it from every client, list it in `hidden` instead of `serverFields`; see [Hidden fields](#hidden-fields).
 
 A new schema field is one that clients can write, unless `serverFields` lists it. To catch one that should be listed, test the fields that create takes, in a list written by hand:
 
@@ -804,7 +804,8 @@ export const Deals = collection('deals', {
 - A client's type has the field optional: `deal.amount` is `number | undefined`, for every caller, since types cannot follow the actor. `ClientDoc<C>` names that document; `Doc<C>` stays the stored one.
 - A `where` or a `sort` on a field the caller may not read, at any depth, on `find`, `count` or `countBy`, or countBy's `field`, is `VALIDATION` naming its path. So no filter, count, order or cursor reveals it. A caller who may read it filters and sorts as usual.
 - An `update` whose patch names a field the caller may not read, with a value or `null`, is `VALIDATION` at its path: `"amount" is not readable, so it cannot be changed`. A caller cannot see what the write would destroy. The family's guard checks it, so an override of `update` is refused too. `create` still takes the field, so a caller who may not read a required maskable field can create the document. A field in `serverFields` too is in neither input, so one a client sends is dropped before this check.
-- A method that returns a collection's documents declares `output: Deals.clientOutput`, or a schema built from it (`.extend()`, `.pick()`, `shape.amount`). An output that holds a maskable field where it is required, such as `Deals.output`, throws at `build()`, and so does an output Lattice cannot see through (`z.lazy()`, a transform, `z.custom()`, `z.unknown()`, `z.any()`) in an app with a maskable field.
+- A method that returns a collection's documents declares `output: Deals.clientOutput`, or a schema built from it (`.extend()`, `.pick()`, `shape.amount`). An output that holds a maskable field where it is required, such as `Deals.output`, throws at `build()`.
+- In an app with a maskable or hidden field, a client receives only the keys each output declares, as a Zod parse would give, so an output that leaves a field out never sends it. A union or an intersection keeps every key any branch declares. A record, or an object's `.catchall()`, keeps every key whose value its schema allows, so do not return a document through `z.record(z.string(), z.string())`. A key an `afterRead` hook adds, or a stored field the schema no longer has, is cut unless the output declares it. An output Lattice cannot see through throws at `build()`: `z.lazy()`, a transform, `z.custom()`, `z.unknown()`, `z.any()`, `z.map()`, `z.set()`, a recursive schema, or an object that passes unknown keys through (`z.looseObject()`, `.loose()`, `.passthrough()`).
 - Server code sees whole documents: repos, direct `useCases.*.execute` calls and events' `doc`. A page rendered for a user calls through `createLocalClient`. Masking for a webhook happens where the webhook maps the event.
 - In JSON Schema, and so in OpenAPI and MCP, the field is optional, with `x-lattice-maskable: true` and the description "Withheld when the caller may not read it." Its `where` entry says "Refused (VALIDATION) when the caller may not read amount.", and a `sort` that could name it says the same. Meta the app gave the field, such as a `title`, stays.
 
@@ -813,6 +814,28 @@ Masking covers the named field only. These can still reveal it:
 - An object-level `.refine()` that reads a maskable field can fail a non-reader's update depending on the hidden value. Don't refine across a maskable field.
 - An access `Where` that filters rows by a maskable field, such as `read: () => ({ amount: { lt: 1000 } })`, reveals a bound through which rows exist.
 - An `afterRead` hook that derives another field from a masked one, or a method that computes a field of its own from it, is not masked.
+
+#### Hidden fields
+
+`hidden` lists fields no client reads or writes, such as the lists an access rule reads to decide who sees a row ([0064](../../docs/decisions/0064-a-hidden-field-is-the-servers-alone.md)):
+
+```ts
+const Talent = collection('talent', {
+  schema: z.object({ name: z.string(), blocked: z.array(z.string()).default([]) }),
+  hidden: ['blocked'],
+});
+
+framework({ family: AppUseCase }).collection(Talent, {
+  access: { read: ({ actor }) => ({ blocked: { nhas: actor.userId } }) },
+});
+```
+
+- A hidden field is a server field: it is in `serverFields`, and set as one is. It needs no `fields` rule.
+- It is left out of `ClientDoc<C>`, `CreateInput<C>`, the client's `where`, `sort` and countBy `field`, and their JSON Schema. A `where`, `sort` or `field` that names it anyway is `VALIDATION`, and a write that sends it drops it.
+- No client receives it: not from generated operations, methods, overrides or populated documents. `clientOutput` holds it at runtime as an optional `never`, marked, so the mask removes it wherever an output declares it. An output that leaves it out, such as `Talent.clientOutput.pick({ name: true })`, cuts it with every other key the output does not declare. Its JSON Schema, and so OpenAPI and MCP, shows it as optional, never sent, with `x-lattice-hidden: true`. The admin leaves it out.
+- `Doc<C>`, repos, direct `useCases`, events and access `Where`s read it, as any field.
+- It cannot be a ref, and cannot also be maskable or a server field. It may be in a unique index: no client writes it.
+- Use `maskable` for a field some callers may read. Its type stays in every client, optional, because types cannot follow the actor.
 
 ### Events
 
@@ -1805,9 +1828,9 @@ The edge checks the organization header on every call, as in [The auth edge](#th
 
 ### `collection()` options
 
-`collection(slug, { schema, tenant?, indexes?, relations?, maskable?, serverFields?, label? })`
+`collection(slug, { schema, tenant?, indexes?, relations?, maskable?, serverFields?, hidden?, label? })`
 
-Returns a `Collection` with `slug`, `label`, `schema`, `tenant`, `indexes`, `output`, `clientOutput`, `clientInput`, `maskable`, `serverFields`, `events` and `hooks()`. `output` is the stored document's schema: the collection's schema plus `id`, `createdAt`, `updatedAt` and the tenant field. `clientOutput` is the document a client receives: `output`, with each maskable field optional. `clientInput` is what create takes: the collection's schema without its server fields.
+Returns a `Collection` with `slug`, `label`, `schema`, `tenant`, `indexes`, `output`, `clientOutput`, `clientInput`, `queryOutput`, `maskable`, `serverFields`, `hidden`, `events` and `hooks()`. `output` is the stored document's schema: the collection's schema plus `id`, `createdAt`, `updatedAt` and the tenant field. `clientOutput` is the document a client receives: `output`, with each maskable field optional and each hidden field left out of its type. `clientInput` is what create takes: the collection's schema without its server fields. `queryOutput` is what a client's `where`, `sort` and countBy `field` name: `output` without its hidden fields.
 
 - A slug may not start with `_`: Lattice keeps those names for its own collections, such as `_outbox` and `_sequences`. `.collection()` throws on one, and on a `many()` relation's `through` too.
 - `schema` is a `z.object()`. Unknown keys are stripped.
@@ -2149,7 +2172,7 @@ it.each(storeCases.filter((c) => !c.needs?.includes('transactions')))('$name', (
 - `Action` is the name of a generated operation, such as `'find'`. An app's declarations name it. A shared `operations` list is `as const satisfies readonly Action[]`, never declared as an `Action[]`.
 - `Withheld` is `{ id: string }`: a populated document the caller may not read.
 - `LatticeMeta` is the `lattice` key of each procedure's meta; see [MCP and OpenAPI](#mcp-and-openapi).
-- `ClientDoc<C>` is a collection's document as a client receives it, each maskable field optional.
+- `ClientDoc<C>` is a collection's document as a client receives it, each maskable field optional and each hidden field left out.
 - `CreateInput<C>` is what create takes: the schema's input, so a defaulted field may be left out. `UpdateInput<C>` is what update takes: the `id`, and each field to change, with `null` on each field it clears. An override of create or update declares them as its input. Neither has the tenant field or a server field.
 - `Built`, `UseCases` and `Repos` are what `build()` returns, its `useCases` and its `repos`. `Contract` is the contract's type. `CollectionEvent<Write, Slug, Shape, Tenant>` is a collection's `created`, `updated` or `deleted` event class, and `EventClassOf<Token, Schema>` names the class hexok's `Event()` returns. An app does not write these: its declarations name them, so `export const contract = app.contract`, the built app, its use cases and a catalog of collection events emit with no annotation, at about one copy of the app's collections per export. A populating read in `useCases` has an `execute` generic in the `populate` list, typed with `ExpandResult` from `@ts-pf/contract`.
 - `Ref<Slug, OnDelete>`, `Many<Target, Through, Fields, OnDelete>`, `RelationsOf` and `JoinShape` are the types of refs, relations and join collections. `OnDelete` and `ManyOnDelete` are their `onDelete` values. An app names them only when it exports its collections from a package with declarations.

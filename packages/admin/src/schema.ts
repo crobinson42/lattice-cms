@@ -103,27 +103,32 @@ function kindOf(schema: JsonSchema): Kind {
 
 /**
  * The fields of a collection's documents, in schema order, from the
- * document schema of its `find` output.
+ * document schema of its `find` output. A hidden field never reaches a
+ * client, so it has no column.
  */
 export function fieldsOf(document: JsonSchema): Field[] {
   const required = requiredOf(document);
-  return propertiesOf(document).map(([name, property]) => {
+  return propertiesOf(document).flatMap(([name, property]) => {
     const plain = plainOf(property);
+    if (plain['x-lattice-hidden'] === true) return [];
     // A list of ids names its target on each item.
     const ref = isRecord(plain.items)
       ? plainOf(plain.items)['x-lattice-ref']
       : plain['x-lattice-ref'];
     const title = property.title ?? plain.title;
-    return {
-      name,
-      title: typeof title === 'string' ? title : undefined,
-      kind: kindOf(plain),
-      required: required.includes(name),
-      values: enumOf(plain),
-      ref: typeof ref === 'string' ? ref : undefined,
-      maskable: plain['x-lattice-maskable'] === true,
-      system: systemFields.includes(name) || plain['x-lattice-tenant'] === true,
-    };
+    return [
+      {
+        name,
+        title: typeof title === 'string' ? title : undefined,
+        kind: kindOf(plain),
+        required: required.includes(name),
+        values: enumOf(plain),
+        ref: typeof ref === 'string' ? ref : undefined,
+        maskable: plain['x-lattice-maskable'] === true,
+        system:
+          systemFields.includes(name) || plain['x-lattice-tenant'] === true,
+      },
+    ];
   });
 }
 

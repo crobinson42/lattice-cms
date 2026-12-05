@@ -331,27 +331,31 @@ export class CallAccess {
   }
 
   /**
-   * The maskable fields of `collection` the caller of `access` may not read,
-   * asked of `Access.readable` once per call. Empty when nothing is
-   * maskable. Static, like `stampOf`, so it is not on `ctx.access`: the
-   * family guard and the router call it, and apps do not.
+   * The fields of `collection` withheld from the caller of `access`: every
+   * hidden field, and each maskable one `Access.readable` does not allow,
+   * asked once per call. Static, like `stampOf`, so it is not on
+   * `ctx.access`: the family guard and the router call it, and apps do not.
    */
   static withheld(
     access: CallAccess,
     collection: {
       readonly slug: string;
       readonly maskable: readonly string[];
+      readonly hidden: readonly string[];
     },
   ): Promise<ReadonlySet<string>> {
-    const { slug, maskable } = collection;
-    if (maskable.length === 0) return Promise.resolve(new Set());
+    const { slug, maskable, hidden } = collection;
+    if (maskable.length === 0) return Promise.resolve(new Set(hidden));
     let answer = access.#withheld.get(slug);
     if (answer === undefined) {
       answer = access.caller
         .readable(slug, maskable)
         .then(
           (readable) =>
-            new Set(maskable.filter((field) => !readable.includes(field))),
+            new Set([
+              ...hidden,
+              ...maskable.filter((field) => !readable.includes(field)),
+            ]),
         );
       access.#withheld.set(slug, answer);
     }
