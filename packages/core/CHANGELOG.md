@@ -1,5 +1,13 @@
 # @latticecms/core
 
+## 0.25.0
+
+### Minor Changes
+
+- [#88](https://github.com/crobinson42/lattice-cms/pull/88) [`3475c2b`](https://github.com/crobinson42/lattice-cms/commit/3475c2b7d66a1337466cfc37131333d33ba406e0) Thanks [@crobinson42](https://github.com/crobinson42)! - **Breaking:** `labelOf` is no longer exported; read `Collection.label`. No app or package imported it.
+
+  The README has a "Stability" section: what is public ahead of 1.0, and what is not. A label derived from a slug may change in a minor, so declare `label` when the words matter.
+
 ## 0.24.1
 
 ### Patch Changes

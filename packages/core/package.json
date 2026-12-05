@@ -1,6 +1,6 @@
 {
   "name": "@latticecms/core",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "description": "Collections that compile into hexok use cases and a ts-pf contract.",
   "keywords": [
     "lattice",

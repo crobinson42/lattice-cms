@@ -1,5 +1,16 @@
 # @latticecms/store-mongo
 
+## 0.26.0
+
+### Minor Changes
+
+- [#88](https://github.com/crobinson42/lattice-cms/pull/88) [`3475c2b`](https://github.com/crobinson42/lattice-cms/commit/3475c2b7d66a1337466cfc37131333d33ba406e0) Thanks [@crobinson42](https://github.com/crobinson42)! - Takes core 0.25. The README has a "Stability" section: what is public ahead of 1.0, the documents it keeps on disk, and that read and write concerns are the MongoDB client's.
+
+### Patch Changes
+
+- Updated dependencies [[`3475c2b`](https://github.com/crobinson42/lattice-cms/commit/3475c2b7d66a1337466cfc37131333d33ba406e0)]:
+  - @latticecms/core@0.25.0
+
 ## 0.25.0
 
 ### Minor Changes
