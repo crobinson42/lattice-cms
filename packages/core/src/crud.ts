@@ -427,9 +427,10 @@ function serverValues(
 }
 
 /**
- * Each operation's body. Each parses its own input: the family guard has
- * rejected bad input, but hexok hands execute the raw value, so parsing here
- * strips unknown keys and applies the create schema's defaults.
+ * Each operation's body. Each parses its own input (0065): hexok hands
+ * execute the value it was called with, and a direct caller passes the
+ * schema's input, so parsing here checks it, strips unknown keys and applies
+ * the create schema's defaults. After a transport, this is a second parse.
  */
 /*
  * `committed` runs only each write, and delivers its events. Hooks, access

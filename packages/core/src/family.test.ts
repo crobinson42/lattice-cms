@@ -14,7 +14,6 @@ import {
 } from './fixtures/context.js';
 import { MemoryEventPublisher } from './fixtures/events.js';
 import { Posts } from './fixtures/posts.js';
-import { validationPaths } from './fixtures/validation.js';
 import {
   type CallContext,
   type FamilyContext,
@@ -89,7 +88,7 @@ function setup() {
 }
 
 describe('family guards on a hand-written use case', () => {
-  it('called through execute: a bad actor is UNAUTHORIZED, bad input is VALIDATION, and execute does not run', async () => {
+  it('called through execute: a bad actor is UNAUTHORIZED, and the input is passed as given', async () => {
     const { publish } = setup();
     const { logger } = callContext();
 
@@ -99,15 +98,14 @@ describe('family guards on a hand-written use case', () => {
         publish.execute({ actor: { userId: 1 }, logger }, { id: 'p1' }),
       ),
     ).toBe('UNAUTHORIZED');
+    expect(publish.calls).toBe(0);
+
+    // Server code passes execute's declared type, and no guard parses it
+    // (0065): a value TypeScript refuses still reaches execute.
     expect(
       // @ts-expect-error id is a string
       await codeOf(publish.execute(callContext(), { id: 1 })),
-    ).toBe('VALIDATION');
-    expect(publish.calls).toBe(0);
-
-    expect(await codeOf(publish.execute(callContext(), { id: 'p1' }))).toBe(
-      'ok',
-    );
+    ).toBe('ok');
     expect(publish.calls).toBe(1);
   });
 
@@ -120,7 +118,7 @@ describe('family guards on a hand-written use case', () => {
     ).toBe('UNAUTHORIZED');
   });
 
-  it('keeps the actor issues out of UNAUTHORIZED and puts the input path in VALIDATION', async () => {
+  it('keeps the actor issues out of UNAUTHORIZED', async () => {
     const { publish } = setup();
     const { logger } = callContext();
     const error = await publish
@@ -128,27 +126,17 @@ describe('family guards on a hand-written use case', () => {
       .execute({ actor: { userId: 1 }, logger }, { id: 'p1' })
       .catch((e) => e);
     expect(error.data).toBeUndefined();
-
-    const input = await publish
-      // @ts-expect-error id is a string
-      .execute(callContext(), { id: 1 })
-      .catch((e) => e);
-    expect(
-      validationPaths(() => {
-        throw input;
-      }),
-    ).toEqual([['id']]);
   });
 
-  it('called through createLocalClient: the same guards run', async () => {
+  it('called through createLocalClient: the actor guard runs, and ts-pf parses the input once', async () => {
     const { publish, app } = setup();
     const { logger } = callContext();
     const anonymous = createLocalClient(app, {
       // @ts-expect-error userId is missing
       context: { actor: {}, logger },
     });
-    // ts-pf checks input against the contract first; turning that off lets
-    // the call reach the family's input guard.
+    // ts-pf parses input against the contract. With that turned off, no
+    // one parses it: the app owns that choice.
     const unchecked = createLocalClient(app, {
       context: callContext(),
       validation: { input: false },
@@ -157,13 +145,17 @@ describe('family guards on a hand-written use case', () => {
     expect(await codeOf(anonymous.posts.publish({ id: 'p1' }))).toBe(
       'UNAUTHORIZED',
     );
+    const checked = createLocalClient(app, { context: callContext() });
     expect(
       // @ts-expect-error id is a string
-      await codeOf(unchecked.posts.publish({ id: 1 })),
+      await codeOf(checked.posts.publish({ id: 1 })),
     ).toBe('VALIDATION');
     expect(publish.calls).toBe(0);
 
-    expect(await codeOf(unchecked.posts.publish({ id: 'p1' }))).toBe('ok');
+    expect(
+      // @ts-expect-error id is a string
+      await codeOf(unchecked.posts.publish({ id: 1 })),
+    ).toBe('ok');
     expect(publish.calls).toBe(1);
   });
 
@@ -356,30 +348,16 @@ describe('family logging', () => {
     expect(root.records.some((record) => record.level === 'error')).toBe(false);
   });
 
-  it('logs a guard rejection once, at info, with actorId only once the actor parsed', async () => {
+  it('logs a guard rejection once, at info, without actorId when the actor did not parse', async () => {
     const { publish } = setup();
     const { root, logger } = requestLogger();
 
-    await expect(
-      // @ts-expect-error id is a string
-      publish.execute(callContext(logger), { id: 1 }),
-    ).rejects.toThrow();
     await expect(
       // @ts-expect-error userId is a string
       publish.execute({ actor: { userId: 1 }, logger }, { id: 'p1' }),
     ).rejects.toThrow();
 
     expect(root.records).toMatchObject([
-      {
-        level: 'info',
-        message: 'posts.publish',
-        fields: {
-          ...callFields,
-          outcome: 'refused',
-          catalog: 'lattice',
-          code: 'VALIDATION',
-        },
-      },
       {
         level: 'info',
         message: 'posts.publish',
@@ -393,7 +371,8 @@ describe('family logging', () => {
         },
       },
     ]);
-    expect(root.records[1]?.fields).not.toHaveProperty('actorId');
+    expect(root.records).toHaveLength(1);
+    expect(root.records[0]?.fields).not.toHaveProperty('actorId');
     expect(publish.calls).toBe(0);
   });
 });

@@ -33,7 +33,7 @@ Lattice owns only the rows marked **Lattice** ([0001](decisions/0001-build-on-he
 | Concern | Owner | How Lattice uses it |
 | --- | --- | --- |
 | Entities, use cases, errors | `hexok` (`Entity`, `UseCase`, `Errors`, `Result`) | Generated CRUD operations are `UseCase` classes in the app's `UseCase.context` family |
-| Use case lifecycle hooks | `hexok` `UseCase.context().guard().hooks()` | Actor, input, access and masked-field checks are family guards. Logging and the use-case span use `preExecute`, `postExecute` and `onCatch` |
+| Use case lifecycle hooks | `hexok` `UseCase.context().guard().hooks()` | Actor, access and masked-field checks are family guards. A transport parses input (0065). Logging and the use-case span use `preExecute`, `postExecute` and `onCatch` |
 | Storage | **Lattice** `CollectionStore` port, built with hexok `Port` / `Adapter` / `Mapper` | One port for every collection; Mongo and memory adapters |
 | Query filter (`Where`) | **Lattice** | A small typed filter that each store translates |
 | Relations, join collections | **Lattice** | Ref fields, join collections, batched population |
@@ -171,7 +171,7 @@ Every write returns the document: `create` and `update` the stored one, `delete`
 - `create` sets `id` (a UUID), `createdAt` and `updatedAt`. Clients cannot set them.
 - `update` is a partial patch. A patch never applies schema defaults, so an omitted field keeps its stored value. `null` clears an optional field with no default: the key is removed. A nullable field stores `null`, and a required or defaulted field refuses `null` at its path. Its summary says so. The merged document is validated with the whole schema, so an object-level `.refine()` holds on update as on create. A refinement checks input only: outputs are built from the schema's fields plus the system and tenant fields, so a refined collection works with refs, population and masked fields. A stored key the schema no longer has is removed. Only changed fields and `updatedAt` are written. A stored document that no longer fits the schema fails `update` until a migration fixes it.
 - `get`, `update` and `delete` on a missing or out-of-scope id throw `NOT_FOUND`.
-- Each generated use case parses its own input, because hexok passes `execute` the raw value. The family guard has already rejected bad input.
+- Each generated use case parses its own input, because hexok passes `execute` the value it was called with, and a direct caller passes the schema's input. A transport has already parsed a client's input ([0065](decisions/0065-a-transport-parses-input-once.md)).
 
 - Use cases, in the app's one family: `posts.find`, `posts.count`, `posts.countBy`, `posts.get`, `posts.create`, `posts.update`, `posts.delete`, plus `posts.categories.list` and `posts.categories.set` for each `many()` relation.
 - A contract slice: `posts.find`, `posts.count`, `posts.countBy`, `posts.get`, `posts.create`, `posts.update`, `posts.delete`, `posts.publish`, and `posts.categories.*`.
@@ -197,7 +197,7 @@ export class PublishPost extends AppUseCase('posts.publish', {
 }
 ```
 
-- The family guards check the actor, validate input, check access for the action (`publish`), and refuse a `where` or `sort` on a withheld field, before `execute`. A guard cannot hand `execute` a value, so `execute` asks `ctx.access` for its scope; the answer is kept on the context, so access runs once per call. The scope also carries the tenant clause.
+- The family guards check the actor, check access for the action (`publish`), and refuse a `where` or `sort` on a withheld field, before `execute`. A guard cannot hand `execute` a value, so `execute` asks `ctx.access` for its scope; the answer is kept on the context, so access runs once per call. The scope also carries the tenant clause.
 - The class's `collection` static and its token (`posts.publish`) must match where it is attached. `execute` must take the class's `input` schema output and return its `output` schema output.
 - The app constructs the instance in `build()`'s `methods` or `overrides` factory, as hexok requires, with the typed `repos` it receives. `build()` is a type error when a declared method or override has no instance or an instance of another class, the same completeness check as ts-pf `impl.router()`, and it checks `instanceof` at runtime.
 - `overrides: { delete: ArchivePost }` swaps one generated operation. The class must accept and return the generated operation's types, so clients see no change.
