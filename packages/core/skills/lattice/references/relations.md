@@ -91,5 +91,5 @@ expectTypeOf(got.companyId).toEqualTypeOf<
 - A ref to a slug that is not in the framework fails `.contract` and `build()` with `'~error'`, and throws `deals.companyId refers to "companys", which is not a collection of this framework`.
 - `"<field>" is a list of ids; it cannot cascade (use restrict or nullify)`, and `"<field>" is required; nullify needs it .optional() or .nullable()`.
 - `deals overrides delete, so deals.<field> cannot cascade; use restrict or nullify`.
-- `relation "<name>" has the name of a field, an action or an access key`.
+- `relation "<name>" has the name of a field, an action, an access key or a reserved name`.
 - At runtime, deleting a referenced document is `REFERENCED` with `{ collection, id, by: { collection, field } }`. When a `many()` relation's links refer to it, `by` names the join collection, and `by.relation` names the relation: `{ collection: 'deals', name: 'contacts' }`. A relation on `find`'s `populate` is `VALIDATION`.

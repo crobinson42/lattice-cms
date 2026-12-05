@@ -24,7 +24,7 @@ Lattice adds `id`, `createdAt` and `updatedAt` to every document, and the tenant
 
 ## How to write one
 
-- The slug is lower snake case and plural: `deal_contacts`. It may not start with `_`, which Lattice keeps for its own collections. It names the store collection, the contract slice and the events (`deals.created`).
+- The slug is lower snake case and plural: `deal_contacts`. It may not start with `_`, which Lattice keeps for its own collections, or end with `_versions`, kept for a collection's versions. It names the store collection, the contract slice and the events (`deals.created`).
 - `tenant: 'organizationId'` makes the collection tenanted. Leave it out for a collection every tenant shares. Read [tenancy.md](tenancy.md).
 - `label: { singular, plural }` says how the collection reads mid-sentence, in summaries and the admin. Without it, the label comes from the slug: `deal_stages` reads "deal stage". Declare it when the singular would be wrong, as for `people`.
 - `indexes` lists the indexes `build().ensure()` creates. Name fields as stored, system and tenant fields included. A tenanted index leads with the tenant field. Lattice adds one per ref; declare the rest.
@@ -90,9 +90,9 @@ A collection missing from the catalog fails to compile at `build()`: the publish
 
 - Do not store a `z.date()` or use a transform. Store ISO strings (`z.iso.datetime()`), and normalize in `beforeChange`.
 - Do not make a key required when it may have no value, such as a bare `z.unknown()`. A store leaves out a key set to `undefined`, at any depth, and stores an `undefined` array element as `null`. Use `z.unknown().optional()`, and `.nullish()` for an array element.
-- Do not name a field `id`, `createdAt`, `updatedAt`, `and` or `or`, or the tenant field. Core lists them in `reservedFields`.
+- Do not name a field `id`, `createdAt`, `updatedAt`, `and`, `or` or `if`, or with a leading `_`, or the tenant field. Core lists the words in `reservedFields`.
 - Do not name a field with a `.`, a leading `$`, or `_id`. MongoDB would read it as a path, an operator or the id.
-- Do not name a slug `use`, `router`, `middleware`, `useAfter` or `$context`. Core lists them in `reservedNames`.
+- Do not name a slug `use`, `router`, `middleware`, `useAfter` or `$context`, or end one with `_versions`. Core lists them in `reservedNames` and `reservedSlugSuffixes`. Do not name a method or relation `upsert`.
 - Do not put rules in a hook. A rule that refuses a write belongs in an override.
 
 ## Errors you will see

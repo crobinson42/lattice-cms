@@ -223,6 +223,11 @@ export class DomainEvents extends EventCatalog('domain-events', {
       '"router" is reserved: a ts-pf implementer key',
     ],
     [
+      'a reserved suffix',
+      ['deal_versions'],
+      '"deal_versions" is reserved: Lattice keeps slugs ending "_versions" for a collection\'s versions',
+    ],
+    [
       'an existing slug',
       ['companies'],
       `${collections}/companies.ts already exists`,

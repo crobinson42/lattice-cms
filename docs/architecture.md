@@ -94,7 +94,7 @@ export const Posts = collection('posts', {
 - `ref()` and `many()` are the only field helpers. Everything else is plain Zod. A field's label for a client is its name in words, or its Zod `.meta({ title })`.
 - `label: { singular, plural }` is optional, and it defaults from the slug (`deal_stages` reads "deal stage" and "deal stages"). Generated summaries and the admin use it. A join collection's label comes from its `through` slug ([0033](decisions/0033-the-catalog-carries-lattice-facts-and-the-admin-derives-its-ui.md)).
 - Only `z.object()`. Unknown keys are stripped. A loose object's index signature would reach every client type.
-- `id`, `createdAt`, `updatedAt`, `and` and `or` are reserved field names.
+- `id`, `createdAt`, `updatedAt`, `and`, `or`, `if` and any name starting with `_` are reserved field names. A slug may not start with `_` or end with `_versions`, and a method or relation may not be `upsert` ([0067](decisions/0067-lattice-reserves-names-for-later-generated-code.md)).
 - No `z.date()` and no transforms (`.transform()`, `.pipe()`, `z.preprocess`, codecs), anywhere in the schema. A Date reaches an HTTP client as a string, and a transform hides the field's kind from `Where`. Normalizing belongs in a `beforeChange` hook. `collection()` throws at definition time and, for top-level Dates, fails to compile.
 - `createdAt` and `updatedAt` are ISO 8601 strings, not `Date`. ts-pf sends JSON, so a `Date` would reach an HTTP client as a string while its type said `Date`.
 - `serverFields: ['number']` names fields only the server writes ([0049](decisions/0049-server-fields-are-listed-and-numbered-by-the-store.md)). Create and update input leave them out, so one a client sends is dropped. Output, `Where`, `Sort` and repo writes keep them. A schema default, an override of create, `beforeChange` or a repo write sets one. `.collection()` throws when it exposes create and nothing could set a required one. `C.clientInput` is create's input.
@@ -205,7 +205,7 @@ export class PublishPost extends AppUseCase('posts.publish', {
 - On a collection with server fields, the create body takes their values apart from the input: `generated.deals.create(ctx, input, { number })`. `execute` can receive the caller's raw object, so values spread into `input` could let a client set a server field. Create's access is asked before they are added. The crm's `CreateDeal` takes a number from `next` and passes it to the generated create, in one transaction.
 - A body checks what its own action needs, as the guards do and through the same helpers: create's access with its parsed data, a withheld field in a patch or a query, and populate keys. A body called from another operation's override skips nothing.
 - An override that changes what the operation does, such as `ArchivePost`, writes through `repos` and publishes its own events.
-- Slugs and method names cannot be ts-pf implementer keys (`$context`, `use`, `useAfter`, `middleware`, `router`), and a method cannot reuse a generated operation's name.
+- Slugs and method names cannot be ts-pf implementer keys (`$context`, `use`, `useAfter`, `middleware`, `router`), and a method cannot reuse a generated operation's name or `upsert`.
 - A method publishes its own events from the app's catalog. Generated event classes cover CRUD only.
 - A method also declares `summary` and `effect` statics, which become its procedure's `docs` and `mcp` meta, so MCP and the admin describe it from one place. A method without them is a compile error and a throw at `.collection()`. An override with either is too: it keeps the generated operation's meta.
 
@@ -499,7 +499,7 @@ export class DomainEvents extends EventCatalog('domain-events', {
 - A `CONFLICT` ends a transaction, and Lattice does not retry it: the app runs the whole `transaction` again ([0063](decisions/0063-the-app-reruns-a-transaction-on-conflict.md)). A guarded repo write that misses returns null. When `work` throws a store's error as it was, the driver decides its own retries; a wrapped one ends the transaction. A throw may still have committed.
 - An attempt cannot commit what it cannot account for, even when `work` catches the error. A generated call that failed after it wrote owes events that nobody has. A write that failed with anything but a `LatticeError` may have happened. The attempt rejects with that same error, so a store can still retry on it. A refusal that wrote nothing can be caught.
 - `ensure()` creates one index on `_outbox`, `{ retryAt, createdAt, position }`, which serves both of the relay's reads. Run it before the first write with an outbox.
-- Slugs that start with `_` are refused: `_outbox`, `_outbox_lock`, `_sequences`, `_migrations` and `_migrations_lock` are Lattice's.
+- Slugs that start with `_` are refused: `_outbox`, `_outbox_lock`, `_sequences`, `_migrations` and `_migrations_lock` are Lattice's. So are slugs that end with `_versions`, kept for a collection's versions (0067).
 
 `OutboxRelay` is in store-mongo, because it reads MongoDB directly:
 
@@ -587,7 +587,7 @@ REST with path parameters is not offered. If an outside partner needs it, it is 
 - `lattice migration <name> [--transaction] [--dry-run]` writes the next numbered migration and appends it to the list, with the same edits. The next id comes from the list's ids, and a gap or a duplicate is refused in `migrate()`'s words. The stub's `up()` throws until it is written, so a deploy can never record an unwritten migration as done.
 - `lattice migrate` imports the app's built module, which exports `{ store, migrations }`, and checks both. It starts the store, runs store-mongo's `migrate()` with a console logger, and stops the store. Its output is `migrate()`'s log, and a failure is exit 1 with one line. store-mongo and `@hexok/logger` are resolved from the app, as optional peers, only for this command. The crm's module is `src/servers/scripts/migrate.ts`, and its store settings live in `src/infra/store.ts`.
 - Config is the optional `"lattice"` key in the app's `package.json`: the collections directory, the composition, the events catalog, the migrations directory, the built migrate module, and `tenant`, which has no default. Every path must be inside the app; a command checks that the paths it needs exist. The paths default to the crm's layout, and the crm sets `tenant: 'organizationId'`. A bad config is exit 2, naming the key.
-- Core exports `labelOf`, `reservedNames` and `reservedFields` for tools, so the CLI copies none of core's rules.
+- Core exports `labelOf`, `reservedNames`, `reservedSlugSuffixes` and `reservedFields` for tools, so the CLI copies none of core's rules.
 
 ## Observability
 

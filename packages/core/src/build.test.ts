@@ -155,6 +155,15 @@ describe('method checks', () => {
         methods: { get: PublishPost },
       }),
     ).toThrow('"posts.get" cannot be a method name');
+    expect(() =>
+      framework({
+        family: AppUseCase,
+      }).collection(Posts, {
+        access: { ...allowAll, upsert: () => true },
+        // @ts-expect-error upsert is kept for a generated operation (0067)
+        methods: { upsert: PublishPost },
+      }),
+    ).toThrow('"posts.upsert" cannot be a method name');
   });
 });
 

@@ -30,7 +30,7 @@ export class CloseDeal extends AppUseCase('deals.close', {
 
 ## How to write one
 
-- The token is `<slug>.<name>`. The name is not a generated operation, `read`, a relation, a ts-pf implementer key, or dotted.
+- The token is `<slug>.<name>`. The name is not a generated operation, `read`, a relation, a ts-pf implementer key, `upsert` (kept for a generated operation), or dotted.
 - `input` and `output` are Zod schemas. A method that returns the collection's documents uses `C.clientOutput`, so masking applies. Read [masking.md](masking.md).
 - `summary` is one sentence on what it does. `effect` is `read`, `write` or `destructive`. MCP turns them into the tool's description and hints, and the admin shows the method as an action: a document action when its input has `id`.
 - Access has a function named after the method. The use case asks for its scope with that name:
@@ -97,6 +97,6 @@ A client calls it like a generated procedure, with no annotations: `local.deals.
 ## Errors you will see
 
 - A method without `summary` and `effect` fails `.collection()` with `'~error'`: `method "close" needs a summary and an effect: what it does, and whether it reads, writes or is destructive`. A blank `summary` throws at runtime.
-- `"find" is a generated operation, an access key, a relation, a ts-pf implementer key, or has a dot`, for a bad name.
+- `"find" is a generated operation, an access key, a relation, a ts-pf implementer key, a reserved name, or has a dot`, for a bad name.
 - `deals.close has no access function; it is always FORBIDDEN`, when access lacks the method.
 - `Lattice: the output of "deals.close" ...` at `build()`, for an output that requires a maskable field.
