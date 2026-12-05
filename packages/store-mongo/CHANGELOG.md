@@ -1,5 +1,22 @@
 # @latticecms/store-mongo
 
+## 0.25.0
+
+### Minor Changes
+
+- [#84](https://github.com/crobinson42/lattice-cms/pull/84) [`d51b3b8`](https://github.com/crobinson42/lattice-cms/commit/d51b3b824a92c74e3800ebf57d051e2b6b7cf133) Thanks [@crobinson42](https://github.com/crobinson42)! - **Breaking:** Lattice reserves names for generated code it may add later, so adding it is not a breaking change after 1.0. Each is now a compile error and a throw:
+
+  - a field, tenant field or link field that starts with `_`, or is named `if`;
+  - a collection slug, or a `many()` relation's `through`, that ends with `_versions`;
+  - a method or relation named `upsert`.
+
+  To migrate, rename the field, slug, method or relation. A renamed field or slug needs a migration of its stored data. Core exports `reservedSlugSuffixes`, and `lattice collection` refuses those slugs.
+
+### Patch Changes
+
+- Updated dependencies [[`d51b3b8`](https://github.com/crobinson42/lattice-cms/commit/d51b3b824a92c74e3800ebf57d051e2b6b7cf133)]:
+  - @latticecms/core@0.24.0
+
 ## 0.24.0
 
 ### Minor Changes

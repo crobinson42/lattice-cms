@@ -1,6 +1,6 @@
 {
   "name": "@latticecms/cli",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "description": "The lattice command: scaffolds collections and migrations, and runs migrations.",
   "keywords": [
     "lattice",
@@ -48,8 +48,8 @@
   },
   "peerDependencies": {
     "@hexok/logger": "^0.2.0",
-    "@latticecms/core": "^0.23.0",
-    "@latticecms/store-mongo": "^0.24.0",
+    "@latticecms/core": "^0.24.0",
+    "@latticecms/store-mongo": "^0.25.0",
     "typescript": ">=5.8 <7"
   },
   "peerDependenciesMeta": {
