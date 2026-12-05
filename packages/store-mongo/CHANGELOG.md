@@ -1,5 +1,13 @@
 # @latticecms/store-mongo
 
+## 0.26.1
+
+### Patch Changes
+
+- [#90](https://github.com/crobinson42/lattice-cms/pull/90) [`2a38a6a`](https://github.com/crobinson42/lattice-cms/commit/2a38a6a8a7589d27b4c9b5717f7c820ecc98e68c) Thanks [@crobinson42](https://github.com/crobinson42)! - The README's "Stability" section follows core's TypeScript and Node windows (0058).
+- Updated dependencies [[`2a38a6a`](https://github.com/crobinson42/lattice-cms/commit/2a38a6a8a7589d27b4c9b5717f7c820ecc98e68c)]:
+  - @latticecms/core@0.25.1
+
 ## 0.26.0
 
 ### Minor Changes

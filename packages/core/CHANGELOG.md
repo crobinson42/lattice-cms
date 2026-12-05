@@ -1,5 +1,11 @@
 # @latticecms/core
 
+## 0.25.1
+
+### Patch Changes
+
+- [#90](https://github.com/crobinson42/lattice-cms/pull/90) [`2a38a6a`](https://github.com/crobinson42/lattice-cms/commit/2a38a6a8a7589d27b4c9b5717f7c820ecc98e68c) Thanks [@crobinson42](https://github.com/crobinson42)! - The README's "Stability" section states support windows: TypeScript versions released in about the last two years, and Node lines in active or maintenance LTS (0058).
+
 ## 0.25.0
 
 ### Minor Changes
