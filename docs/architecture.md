@@ -625,7 +625,6 @@ What the built system does not do yet, or does with a known gap. Each is a candi
   - A standalone MongoDB runs a transaction's work in order, without atomicity.
   - `MemoryStore` and MongoDB differ on string order outside the BMP, and on non-ASCII case folding in `contains`.
   - One store serves every collection.
-  - `MongoStore`'s `NotStarted`, `Starting` and `Stopped` are catalog errors. A use case that throws one logs it at `info` as a refusal and leaves its span's status unset, though it is a mistake in the app. The caller still gets the error. Unless the app maps it to a client error, the procedure's span is `ERROR`, and the edge's `onError` logs it as an error. A direct use case call, such as a worker's, has neither. By reading, `LifecycleError` from `@hexok/ioredis-lifecycle` has the same problem. Core cannot tell these catalogs from an app's, so do not fix only `MongoStore` or match on code names. A fix changes a documented rule.
   - `MemoryStore` refuses an inserted function with a `DataCloneError` that quotes the function's source, which [0051](decisions/0051-store-errors-carry-no-values.md) does not allow.
   - store-mongo's `withoutValues` passes a `MongoStoreCallError` by `instanceof`, so an object made from one with `Object.create` could carry a value through. `#original in error` would refuse it.
 - **Outbox.**

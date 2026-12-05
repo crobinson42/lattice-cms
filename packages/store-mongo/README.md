@@ -349,19 +349,27 @@ store-mongo follows semver from 1.0, as core does ([0058](../../docs/decisions/0
 
   | Collection | Document |
   | --- | --- |
+  | An app's collection, and a relation's `through` | The collection's name is its slug. A document is `{ _id, ...fields }`: `_id` is its `id`, a string, and every other field is stored under its own name, as its schema's output. `createdAt` and `updatedAt` are ISO strings, as is any date field, since a schema cannot hold a `Date`. A key set to `undefined` is left out, at any depth, and an `undefined` array element is `null` ([0059](../../docs/decisions/0059-stored-values-follow-json-for-undefined.md)). A tenant field is an ordinary field |
   | `_outbox` | `{ _id, token, payload, createdAt, position, attempts?, retryAt? }`: `_id` is the event's id, `payload` a JSON string, and `createdAt` and `retryAt` ISO strings. The relay hands `publish` an `OutboxMessage`, `{ id, token, payload, createdAt }`; any envelope around it, such as the crm's `{ id, payload }`, is the app's |
   | `_outbox_lock`, `_migrations_lock` | A lease, `{ _id, token, acquiredAt, expiresAt }`, with dates as BSON dates. `_id` is `'relay'` and `'migrations'`, so an old and a new process share one lock |
   | `_migrations` | `{ _id, name, ranAt, durationMs }`: `_id` is the migration's number, and `ranAt` a BSON date |
   | `_sequences` | `{ _id, value }`, with the `_id` layout in [Sequences](#sequences) |
 
 - **Read and write concerns are the client's** ([0055](../../docs/decisions/0055-the-app-chooses-its-write-concern.md)). For repo calls and transactions, set them in `url` or `client`; `MongoStore` keeps the driver's default and has no option of its own. The relay and `migrate()` wait for a majority on their own bookkeeping, as [Write concern](#write-concern) says. First-class options can come in a minor. A change of default would be a major.
+- **Indexes.** For an unchanged collection definition, the indexes `ensure()` builds keep their keys, options and names within a major. Since `ensure()` never drops an index and throws on one that differs, a change would stop every app with an existing database at startup. They are:
+  - each index the collection declares, its keys in their declared order, with `unique` and `present` (a `partialFilterExpression` by `$type`) as [Queries](#queries) describes;
+  - for each ref, a lookup index: the tenant field, if any, then the ref field. It is left out when a declared index without `present` starts with those keys, and gains `_id` when a declared `present` index has exactly them;
+  - for each relation's `through` collection: a unique index on the tenant field, if any, the parent field and the target field, and one on the tenant field and the target field;
+  - for `_outbox`, `{ retryAt: 1, createdAt: 1, position: 1 }`.
+
+  Each takes the name MongoDB gives its keys. `id` is `_id` in keys.
 - **These behaviors:** `MongoStore` runs a transaction's calls one at a time, in the order they were made; `ensure()` throws an `Error` that names an existing index that differs, with no `cause`; the relay delivers at least once, with the same id each time; a standalone server works, without transactions.
 - **Dependencies and runtimes:** peers `@latticecms/core`, `hexok` `^2.3.1`, `zod` `^4.1.0`, `@hexok/logger` `^0.2.0` and `@opentelemetry/api` `^1.3.0`; Node 22.11 or later; TypeScript as core says. `MigrationContext.db` is the driver's `Db`, and `MigrateOptions.logger` and the relay's `logger` are `@hexok/logger`'s. The `mongodb` driver is a dependency, `^7.9.1`; its next major is a major here.
 
 ### Not public
 
 - Span names and attributes, log messages and fields, including the relay's log table, and the text of any error message.
-- How a `Where` or `Sort` becomes a query, an aggregation or an index, beyond what this README promises.
+- How a `Where` or `Sort` becomes a query or an aggregation, beyond what this README promises.
 
 ### Deprecations
 

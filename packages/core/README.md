@@ -2213,6 +2213,8 @@ From 1.0, core follows semver ([0058](../../docs/decisions/0058-after-1-0-lattic
 - **`Access`**, `AccessRequest` and `CallAccess.scope` ([0068](../../docs/decisions/0068-access-is-lattices-own-port.md)): `check` answers `boolean` or a `Where`, and `readable` the maskable fields an actor may read.
 - **[Guarantees](#guarantees)**, and these behaviors:
   - a server field a client sends is dropped, with no error;
+  - a transport parses a client's input once, and `execute` receives the parsed value; server code that calls `execute` passes its declared type, unchecked; a generated operation's body parses its own input ([0065](../../docs/decisions/0065-a-transport-parses-input-once.md));
+  - in an app with a maskable or hidden field, each output a client receives is cut to the keys it declares, so a key a method returns but does not declare is not sent ([0064](../../docs/decisions/0064-a-hidden-field-is-the-servers-alone.md)). A later release may cut more, never less;
   - `Repo.update`, unless it throws first, writes its patch as given, does not check the merged document, and always stamps `updatedAt` and sends its write, an empty patch included ([0061](../../docs/decisions/0061-repo-update-writes-its-patch-as-given.md)). A direct `CollectionStore.update` with an empty patch writes nothing;
   - a `Where` with a field that names no operator, or an undefined operand, throws, in an access answer, in a repo's `find`, `count` and `countBy`, and in the `if` of a repo's `update` and `remove`;
   - a client's `and` or `or` needs at least one filter, or the call is `VALIDATION`. A filter built in code may have an empty one;
@@ -2250,7 +2252,7 @@ The tests prove each of these.
 - A field a caller may not read never reaches it through a procedure's output, a filter, a count, a sort or a cursor, and the caller's update cannot change or clear it.
 - A client never sets a server field through a generated create or update.
 - An update patch never resets a field to its default.
-- On update, the merged document is validated with the whole schema.
+- On a generated update, the merged document is validated with the whole schema. `Repo.update` does not check it.
 
 ## Not yet
 
