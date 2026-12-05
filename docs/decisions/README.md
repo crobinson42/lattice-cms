@@ -59,6 +59,7 @@ Read the decision rules in [AGENTS.md](../../AGENTS.md#decisions) before you rel
 | [0057](0057-packages-read-no-files-at-load.md) | Packages read no files at load; a generated constant holds the version | default | The version in a tracer stops being worth a generated file, or TypeScript can import a package's package.json without moving rootDir. |
 | [0059](0059-stored-values-follow-json-for-undefined.md) | Stored values follow JSON for undefined | default | A store can keep `undefined`, or an app needs an array that holds `undefined` and refuses null. |
 | [0060](0060-the-app-declares-its-refusals.md) | The app declares its refusals | default | hexok gains a mark for an expected error, or an app needs one code of a catalog to be a refusal and the rest a failure. |
+| [0061](0061-repo-update-writes-its-patch-as-given.md) | Repo.update writes its patch as given | default | An app ships a bad stored document through `Repo.update` that a check could have caught without a read, or a store can check a merged document inside its write. |
 
 ## Proposed
 
