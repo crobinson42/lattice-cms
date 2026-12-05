@@ -179,6 +179,8 @@ async function planDelete(
           tenantClause(collection, tenantId),
         ) ?? {};
       if (ref.onDelete === 'restrict') {
+        // No read filter: an archived child still counts. It can be
+        // restored, and would then refer to nothing (0062).
         if ((await store.count(collection.slug, where)) > 0) {
           throw LatticeError.REFERENCED({
             collection: node.collection.slug,

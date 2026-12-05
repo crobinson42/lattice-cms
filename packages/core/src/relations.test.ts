@@ -371,6 +371,41 @@ describe('onDelete', () => {
     expect(await repos.companies.get(other.id, unscoped)).not.toBeNull();
   });
 
+  it('an archived child still blocks the delete, though reads hide it', async () => {
+    const Deals = collection('deals', {
+      schema: z.object({
+        title: z.string(),
+        companyId: ref('companies'),
+        archived: z.boolean().default(false),
+      }),
+      tenant,
+    });
+    const { app } = framework({ family: Tenanted })
+      .collection(Countries, { access: all })
+      .collection(Companies, { access: all })
+      .collection(Deals, {
+        access: { ...all, read: () => ({ archived: { eq: false } }) },
+      })
+      .build({
+        store: new MemoryStore(),
+        events: { async publish(_event: object) {} },
+      });
+    const a = createLocalClient(app, {
+      context: {
+        actor: { userId: 'u1', organizationId: 'A' },
+        logger: new MemoryLogger(),
+      },
+    });
+    const company = await a.companies.create({ name: 'Acme' });
+    const deal = await a.deals.create({ title: 'Big', companyId: company.id });
+    await a.deals.update({ id: deal.id, archived: true });
+
+    expect((await a.deals.find({})).docs).toEqual([]);
+    expect(await codeOf(a.companies.delete({ id: company.id }))).toBe(
+      'REFERENCED',
+    );
+  });
+
   it('a restrict deep in a cascade rolls everything back, and publishes nothing', async () => {
     const { a, repos, A, acme, p1, t2, note, label, published } =
       await seeded();
