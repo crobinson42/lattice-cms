@@ -40,6 +40,7 @@ Each step either fixes a limit now, or records why a later fix is additive. A st
   - generated procedure names, event names and payloads, and the names Lattice reserves (5.16);
   - data on disk: the `_outbox` row and its `{ id, payload }` envelope, the `_migrations` record, the `_sequences` id layout and the lease documents. A 1.x release reads what 1.0 wrote;
   - types from dependencies: `MigrationContext.db` is the driver's `Db`, `MigrateOptions.logger` is `@hexok/logger`'s, schemas are Zod's. The supported ranges of mongodb, Zod, `@hexok/logger`, `@opentelemetry/api`, TypeScript and Node;
+  - `Collection.queryOutput` (5.11): public for its type, which `where`, `sort` and countBy read. Its runtime schema is not public: do not parse with it, since a hidden field's handling may change;
   - span names and attributes, and log fields: not public;
   - MemoryStore: a test store. Its transaction isolation is not promised;
   - the behaviors StaffDuty relies on: a server field a client sends is dropped without an error; `Repo.update` always stamps `updatedAt` and sends its write, empty patches included (a direct store update with an empty patch writes nothing); a bad Where throws, in access and in repo `find` and `count`; `CONFLICT`'s `data` is `{ collection, id, fields }`; MemoryStore matches MongoDB on unique array indexes; `ensure()`'s index-mismatch error has no `cause`; MongoStore queues its own calls in `work`; `repos.X.next(field, scope)`;
