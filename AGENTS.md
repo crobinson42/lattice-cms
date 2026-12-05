@@ -72,6 +72,7 @@ Run from the repository root.
 npm install
 npm run lint         # decisions index check + version files check + biome
 npm run type-check
+npm run type-check:ts59   # after type-check: TypeScript 5.9 on the built declarations and the crm
 npm run test         # vitest
 npm run build        # tsc -b
 npm run decisions    # regenerate docs/decisions/README.md
@@ -81,7 +82,7 @@ npm run dev -w @latticecms/docs   # the docs site, at localhost:4321/lattice-cms
 
 Scope a task with a Turbo filter: `npx turbo run test --filter=@latticecms/core`. Format and fix with `npx biome check --write .`.
 
-CI (`.github/workflows/ci.yml`) runs `lint`, `type-check`, `test` and `build` on every pull request and push to main. A release is the "Version Packages" pull request that the Release workflow opens from `.changeset/`; merging it publishes to npm. The Pages workflow deploys the docs site on every push to main.
+CI (`.github/workflows/ci.yml`) runs `lint`, `type-check`, `type-check:ts59`, `test` and `build` on every pull request and push to main. A release is the "Version Packages" pull request that the Release workflow opens from `.changeset/`; merging it publishes to npm. The Pages workflow deploys the docs site on every push to main.
 
 ## Before you finish
 

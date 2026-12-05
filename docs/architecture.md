@@ -267,7 +267,7 @@ await store.stop()  // closes the client
 
 ### Writing a store adapter
 
-An adapter package imports `@latticecms/core/store`: `CollectionStore`, the port types (`StoredDoc`, `Patch`, `FindQuery`, `Page`, `Index`, `AnyWhere`, `FieldOps`), `stored`, which keeps a value as a store must (0059), and the cursor helpers (`orderOf(sort, optional)`, `after`, `encodeCursor`, `cursorValues`). It never gets the input schemas or the in-process matcher.
+An adapter package imports `@latticecms/core/store`: `CollectionStore`, the port types (`StoredDoc`, `Patch`, `FindQuery`, `Page`, `Index`, `AnyWhere`, `FieldOps`), `stored`, which keeps a value as a store must (0059), and the cursor helpers (`orderOf(sort, optional)`, `after`, `encodeCursor`, `cursorValues`). It never gets the input schemas or the in-process matcher. The port is outside semver until a second store ships; calling a store from app code is public (core's README, "Stability").
 
 - `FindQuery.optional` names the sort fields a document may lack, filled by core from the output schema ([0037](decisions/0037-an-optional-field-sorts-with-missing-values-last.md)). A store orders a document with no value (missing or null) for an optional key after every document with one, in either direction, and ties it with the others that lack one. Where no ascending key is optional, a plain sort is enough. A required key orders as before.
 
@@ -587,7 +587,7 @@ REST with path parameters is not offered. If an outside partner needs it, it is 
 - `lattice migration <name> [--transaction] [--dry-run]` writes the next numbered migration and appends it to the list, with the same edits. The next id comes from the list's ids, and a gap or a duplicate is refused in `migrate()`'s words. The stub's `up()` throws until it is written, so a deploy can never record an unwritten migration as done.
 - `lattice migrate` imports the app's built module, which exports `{ store, migrations }`, and checks both. It starts the store, runs store-mongo's `migrate()` with a console logger, and stops the store. Its output is `migrate()`'s log, and a failure is exit 1 with one line. store-mongo and `@hexok/logger` are resolved from the app, as optional peers, only for this command. The crm's module is `src/servers/scripts/migrate.ts`, and its store settings live in `src/infra/store.ts`.
 - Config is the optional `"lattice"` key in the app's `package.json`: the collections directory, the composition, the events catalog, the migrations directory, the built migrate module, and `tenant`, which has no default. Every path must be inside the app; a command checks that the paths it needs exist. The paths default to the crm's layout, and the crm sets `tenant: 'organizationId'`. A bad config is exit 2, naming the key.
-- Core exports `labelOf`, `reservedNames`, `reservedSlugSuffixes` and `reservedFields` for tools, so the CLI copies none of core's rules.
+- Core exports `reservedNames`, `reservedSlugSuffixes` and `reservedFields` for tools, so the CLI copies none of core's rules.
 
 ## Observability
 
@@ -625,7 +625,6 @@ What the built system does not do yet, or does with a known gap. Each is a candi
   - A standalone MongoDB runs a transaction's work in order, without atomicity.
   - `MemoryStore` and MongoDB differ on string order outside the BMP, and on non-ASCII case folding in `contains`.
   - One store serves every collection.
-  - `MongoStore`'s `NotStarted`, `Starting` and `Stopped` are catalog errors. A use case that throws one logs it at `info` as a refusal and leaves its span's status unset, though it is a mistake in the app. The caller still gets the error. Unless the app maps it to a client error, the procedure's span is `ERROR`, and the edge's `onError` logs it as an error. A direct use case call, such as a worker's, has neither. By reading, `LifecycleError` from `@hexok/ioredis-lifecycle` has the same problem. Core cannot tell these catalogs from an app's, so do not fix only `MongoStore` or match on code names. A fix changes a documented rule.
   - `MemoryStore` refuses an inserted function with a `DataCloneError` that quotes the function's source, which [0051](decisions/0051-store-errors-carry-no-values.md) does not allow.
   - store-mongo's `withoutValues` passes a `MongoStoreCallError` by `instanceof`, so an object made from one with `Object.create` could carry a value through. `#original in error` would refuse it.
 - **Outbox.**
@@ -700,7 +699,7 @@ Phase 0 needed one ts-pf fix, released in 0.5.2: client input is typed by the sc
 
 ## Repository and packages
 
-The repo copies hexok and ts-pf tooling: npm workspaces, Turbo, Biome, Changesets, Vitest, TypeScript 6, Node 22+, ESM only, strict `tsconfig` with `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess`. Start with one package and add one only when a phase needs it.
+The repo copies hexok and ts-pf tooling: npm workspaces, Turbo, Biome, Changesets, Vitest, TypeScript 6 (CI also type-checks the built declarations and the crm on 5.9, which both apps use), Node 22+, ESM only, strict `tsconfig` with `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess`. Start with one package and add one only when a phase needs it.
 
 ```
 packages/

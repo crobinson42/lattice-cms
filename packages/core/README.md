@@ -605,7 +605,7 @@ tenantOf: {
 },
 ```
 
-`tenancy.none` is for an actor with no tenant of that kind, such as an anonymous one. Every valid call on that field's collections is `FORBIDDEN`, methods and relations included, and no access function runs. Invalid input can still be `VALIDATION`. A populated ref into one is `{ id }`. Other collections are unaffected. See [Anonymous reads](#anonymous-reads).
+`tenancy.none` is for an actor with no tenant of that kind, such as an anonymous one. On TypeScript 5.9, write an entry that ignores the actor as `(_actor) => tenancy.none`: with no parameter, it does not compile there. Every valid call on that field's collections is `FORBIDDEN`, methods and relations included, and no access function runs. Invalid input can still be `VALIDATION`. A populated ref into one is `{ id }`. Other collections are unaffected. See [Anonymous reads](#anonymous-reads).
 
 `tenancy.bypass` is for a platform actor, such as support staff. The actor schema validates the flag, and the edge sets it per request. A bypass covers the collections of its own field, not those of another.
 
@@ -1845,7 +1845,7 @@ Returns a `Collection` with `slug`, `label`, `schema`, `tenant`, `indexes`, `out
 - A field name may not contain `.`, start with `$`, or be `_id`: MongoDB would read it as a path, an operator or the id.
 - `maskable: ['amount']` names schema fields a caller's rules may withhold; see [Field masking](#field-masking). A maskable field may not be a ref or in a unique index.
 - `serverFields: ['number']` names schema fields only the server writes; see [Server fields](#server-fields). Each may be any schema field, a ref or a maskable one included. A name that is not a schema field, or is there twice, throws.
-- `label: { singular: 'person', plural: 'people' }` says how the collection reads mid-sentence, in generated summaries and the admin. Without it, the label comes from the slug: `deal_stages` reads "deal stage" and "deal stages". Declare it when the slug's singular would be wrong, as for `people` or `news`. `labelOf(slug)` returns the label a slug gets.
+- `label: { singular: 'person', plural: 'people' }` says how the collection reads mid-sentence, in generated summaries and the admin. Without it, the label comes from the slug: `deal_stages` reads "deal stage" and "deal stages". Declare it when the slug's singular would be wrong, as for `people` or `news`, or when the words matter: a label derived from a slug may change in a minor. `Collection.label` is the label a collection has.
 - A field's label in a client such as the admin is its name in words, or its JSON Schema `title`: `amount: z.number().meta({ title: 'Deal value' })`. Zod's `.meta()` reaches the catalog, OpenAPI and MCP.
 - `indexes` lists the indexes the store creates at startup, through `build().ensure()`: `[{ fields: { stage: 1, createdAt: -1 } }, { fields: { email: 1 }, unique: true }]`. Fields are named from the stored document, so the system fields and the tenant field count; any other name is a compile error and a throw. Key order is the index's order. `present: ['emails']` makes a unique index cover only rows where each listed field has a value: not missing or null, and for an array, an element that is neither null nor an array. So two contacts without emails, or two rows whose optional `externalId` is unset, do not clash. A row the index covers is keyed by every element, null included, as without `present`. `present` needs `unique: true`, and each listed field must be one of the index's. `id` needs no index. A tenanted collection's indexes usually lead with the tenant field, because every call filters by it; Lattice does not add it for you. A unique one must include it, anywhere in its keys. Without it, two tenants could not hold the same value, and a `CONFLICT` would tell one tenant what another holds. Leaving it out is a compile error and a throw.
 
@@ -1872,6 +1872,7 @@ Lattice keeps these names for generated code it may add later ([0067](../../docs
 | `x-lattice-ref` | A ref's JSON Schema | The slug of the collection it points to |
 | `x-lattice-maskable` | A maskable field's JSON Schema | That a caller's rule may withhold it |
 | `x-lattice-tenant` | The tenant field's JSON Schema | That Lattice stamps it, so a client shows it read-only |
+| `x-lattice-hidden` | A hidden field's entry in `clientOutput`'s JSON Schema: an optional `never` | That no client receives it |
 | `title` | A field's JSON Schema, from `.meta({ title })` | Its label; without one, a client uses its name in words |
 
 ### `Where` and `Sort`
@@ -2186,6 +2187,7 @@ it.each(storeCases.filter((c) => !c.needs?.includes('transactions')))('$name', (
 
 - `Action` is the name of a generated operation, such as `'find'`. An app's declarations name it. A shared `operations` list is `as const satisfies readonly Action[]`; a list typed `Action[]` is a compile error.
 - `Withheld` is `{ id: string }`: a populated document the caller may not read.
+- `GroupableField<D>` is a field `countBy` can group by: a top-level string, number, enum, boolean or array field that is not a system field.
 - `LatticeMeta` is the `lattice` key of each procedure's meta; see [MCP and OpenAPI](#mcp-and-openapi).
 - `ClientDoc<C>` is a collection's document as a client receives it, each maskable field optional and each hidden field left out.
 - `CreateInput<C>` is what create takes: the schema's input, so a defaulted field may be left out. `UpdateInput<C>` is what update takes: the `id`, and each field to change, with `null` on each field it clears. An override of create or update declares them as its input. Neither has the tenant field or a server field.
@@ -2193,6 +2195,47 @@ it.each(storeCases.filter((c) => !c.needs?.includes('transactions')))('$name', (
 - `Ref<Slug, OnDelete>`, `Many<Target, Through, Fields, OnDelete>`, `RelationsOf` and `JoinShape` are the types of refs, relations and join collections. `OnDelete` and `ManyOnDelete` are their `onDelete` values. An app names them only when it exports its collections from a package with declarations.
 - `CallAccess` is the type of `ctx.access`. `AccessRequest<Actor>` is what `Access.check` receives.
 - `Scope` is what `ctx.access.scope()` and `tenancy.scope()` return.
+
+## Stability
+
+From 1.0, core follows semver ([0058](../../docs/decisions/0058-after-1-0-lattice-follows-semver.md)): a breaking change to anything this section calls public is a major release. Until 1.0, it is a minor whose changeset starts with **Breaking** ([0039](../../docs/decisions/0039-before-1-0-a-breaking-change-is-a-minor-release-with-a-migration.md)). Anything this section does not call public can change in a minor.
+
+### Public
+
+- **The exports of `@latticecms/core`**, with the signatures this README shows. An exported type is public for naming: an app's declarations print `Framework`, `Built`, `Contract`, `Collection` and the others. The type parameters of `Framework`, `Built`, `UseCases`, `Repos`, `Contract`, `Collection`, `RelationsOf`, `JoinShape`, `Ref` and `Many` are not public: name those types through `typeof`, as declarations do. Every other type's parameters are public as this README writes them, such as `Repo<typeof Deals>`, `Transaction<…>` and `FamilyContext<Actor>`.
+- **Stores, to call.** `MemoryStore`, and calling a `CollectionStore` from app code, such as `build({ store })` and `ensure()`, are public. Implementing the port is not; see below.
+- **The contract.** Each generated procedure's name (`find`, `count`, `countBy`, `get`, `create`, `update`, `delete`, `<relation>.list`, `<relation>.set`), its input and its output. A method's procedure is the app's.
+- **Client types.** A maskable field stays in every client type, optional, and the server refuses a query on it per caller. A hidden field is in no client type ([0064](../../docs/decisions/0064-a-hidden-field-is-the-servers-alone.md)). `Collection.queryOutput` is public for its type, which `where`, `sort` and countBy's `field` read. Its runtime schema is not: do not parse with it.
+- **Errors**: each code, status and data shape in [Errors](#errors). A new code is a minor, so a `switch` over codes needs a default.
+- **Events**: the tokens `<slug>.created`, `.updated` and `.deleted`, and the payloads in [Events](#events).
+- **The catalog**: the `lattice` meta and the `x-lattice-*` JSON Schema keys in [Catalog facts](#catalog-facts). A later feature adds keys and never changes what one means. A label derived from a slug, rather than declared, may change in a minor.
+- **Reserved names**: `reservedNames`, `reservedFields`, `reservedSlugSuffixes` and the rules in [Reserved names](#reserved-names). Until 1.0, a minor may add to them. After 1.0, adding one is a major, and putting one to use is a minor.
+- **`Access`**, `AccessRequest` and `CallAccess.scope` ([0068](../../docs/decisions/0068-access-is-lattices-own-port.md)): `check` answers `boolean` or a `Where`, and `readable` the maskable fields an actor may read.
+- **[Guarantees](#guarantees)**, and these behaviors:
+  - a server field a client sends is dropped, with no error;
+  - a transport parses a client's input once, and `execute` receives the parsed value; server code that calls `execute` passes its declared type, unchecked; a generated operation's body parses its own input ([0065](../../docs/decisions/0065-a-transport-parses-input-once.md));
+  - in an app with a maskable or hidden field, each output a client receives is cut to the keys it declares, so a key a method returns but does not declare is not sent ([0064](../../docs/decisions/0064-a-hidden-field-is-the-servers-alone.md)). A later release may cut more, never less;
+  - `Repo.update`, unless it throws first, writes its patch as given, does not check the merged document, and always stamps `updatedAt` and sends its write, an empty patch included ([0061](../../docs/decisions/0061-repo-update-writes-its-patch-as-given.md)). A direct `CollectionStore.update` with an empty patch writes nothing;
+  - a `Where` with a field that names no operator, or an undefined operand, throws, in an access answer, in a repo's `find`, `count` and `countBy`, and in the `if` of a repo's `update` and `remove`;
+  - a client's `and` or `or` needs at least one filter, or the call is `VALIDATION`. A filter built in code may have an empty one;
+  - `repos.X.next(field, scope)` counts from 1, per collection, field and tenant; [Numbering documents](#numbering-documents) says when a number is skipped;
+  - `MemoryStore` matches MongoDB on a unique index over an array field, and its transactions roll back;
+  - what `transaction`'s `work` promises, in [Transactions](#transactions);
+  - `onDelete`: `restrict` counts rows the read filter hides, and any `onDelete` between two tenant fields throws at `build()` ([0062](../../docs/decisions/0062-restrict-counts-every-row-inside-one-tenant-field.md)). Relaxing either is a minor; tightening either is a major.
+- **Peer dependencies and runtimes**: `hexok` `^2.3.1`, `@ts-pf/*` `^1.2.0`, `zod` `^4.1.0`, `@hexok/logger` `^0.2.0` and `@opentelemetry/api` `^1.3.0`; Node 22.11 or later; TypeScript 6 and 5.9. CI type-checks the built declarations and the crm on both. Dropping a supported major of a dependency, TypeScript 5.9 or Node 22 is a major. On 5.9, see the `tenantOf` note in [Tenancy](#tenancy).
+
+### Not public
+
+- **The store port: `@latticecms/core/store`, `@latticecms/core/store/conformance`**, implementing `CollectionStore`, and `Where` and `Sort` as a store reads them (`AnyWhere`, `FindQuery` and the rest). They are outside semver until a second store ships, which will likely change the port.
+- **Generated OpenAPI component names.** Stable ids can come in a minor.
+- **Span names and attributes, log fields and messages**, and the text of any error message.
+- **`MemoryStore`'s isolation.** It is a test store: how its concurrent transactions see each other is not promised.
+- **How a repo's refusals are logged.** Inside a use case, `Repo.insert`'s `VALIDATION`, and `FORBIDDEN` for a write through a tenant bypass scope, are logged as refusals, though the app's own code caused them. That may change.
+- **The type parameters named above**, and any type that is not exported.
+
+### Deprecations
+
+None.
 
 ## Guarantees
 
@@ -2209,7 +2252,7 @@ The tests prove each of these.
 - A field a caller may not read never reaches it through a procedure's output, a filter, a count, a sort or a cursor, and the caller's update cannot change or clear it.
 - A client never sets a server field through a generated create or update.
 - An update patch never resets a field to its default.
-- On update, the merged document is validated with the whole schema.
+- On a generated update, the merged document is validated with the whole schema. `Repo.update` does not check it.
 
 ## Not yet
 

@@ -62,7 +62,7 @@ deal_notes is open to any signed-in caller. Tighten its access in src/servers/rp
 - The slug is lower snake case and plural, such as `deal_notes`. The file is `deal-notes.ts`, the export `DealNotes`, and the events `dealNotesCreated`, `dealNotesUpdated` and `dealNotesDeleted`.
 - The collection has one field, `name`, a title for lists and pickers. Edit its schema next.
 - `--tenant <field>` tenants it by that field, over `"lattice.tenant"`. `--global` makes it global.
-- `--label person,people` declares its label, for a slug whose singular core would get wrong. Without it, core's `labelOf(slug)` gives the label.
+- `--label person,people` declares its label, for a slug whose singular core would get wrong. Without it, core derives the label from the slug.
 - The composition gets an import and `.collection(DealNotes, { access })` at the end of its chain, open to any signed-in caller, inside tenancy. It uses the file's `anyone` when it declares one, else `() => true`. Tighten it.
 - The events catalog gets an import and the three events after the last collection's. The app's publisher takes only the catalog's events, so without them the app does not compile.
 - The test checks what the scaffold made, and builds nothing: the composition's contract has the slug and its six operations (which also proves every ref resolves within the app), and the schema parses `{ name: 'First' }` and refuses `{}` at `name`. A ref, a relation, a method or an override anywhere in the app never breaks it. Test behavior through the app's own test setup.
@@ -139,3 +139,11 @@ It exits 1 with one line when `@latticecms/store-mongo` or `@hexok/logger` is no
 | 0 | Done, or a dry run |
 | 1 | Refused or failed. One line on stderr, `lattice: <why>`. Nothing was written |
 | 2 | A usage error: an unknown command or flag, a missing or bad slug or name, or a bad config. The command's usage line follows |
+
+## Stability
+
+The cli stays on 0.x after core's 1.0: a minor may change it, and its changeset says how ([0039](../../docs/decisions/0039-before-1-0-a-breaking-change-is-a-minor-release-with-a-migration.md)). Each release names the core and store-mongo it takes in its peer range.
+
+- The commands, their flags, the `lattice` key in `package.json` and the exit codes are what a script should rely on. A minor that changes one says so in its changeset.
+- The files it writes are a starting point that the app owns. A later release may scaffold them differently.
+- It refuses the names core reserves, read from core's `reservedNames`, `reservedFields` and `reservedSlugSuffixes`, so it never writes a collection core would refuse.

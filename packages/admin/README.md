@@ -173,3 +173,11 @@ The server decides what a caller sees, and the admin shows what it is sent:
 ## What it leaves out
 
 Bulk actions and bulk edits, OR groups, multi-column sort, CSV import and export, saved views, dashboards, audit history, i18n, client-side validation, and per-collection custom pages, forms or field renderers.
+
+## Stability
+
+The admin stays on 0.x after core's 1.0: a minor may change it, and its changeset says how ([0039](../../docs/decisions/0039-before-1-0-a-breaking-change-is-a-minor-release-with-a-migration.md)).
+
+- `Admin`, its props and `admin.css` are its API.
+- It reads only core's catalog and the contract's JSON Schema, which core's Stability section covers.
+- Its markup, class names, layout and `admin.css`'s contents are not public, so a rule that selects its elements may break in a minor.
