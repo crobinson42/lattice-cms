@@ -2215,7 +2215,7 @@ The tests prove each of these.
 
 These are not built. [docs/architecture.md](../../docs/architecture.md#known-limits) lists the known limits of what is.
 
-- An `@hexok/authz` adapter for `Access`. It waits for hexok to release `@hexok/authz`.
+- An adapter for another decision engine. hexok's authz is shelved; `Access` is Lattice's port, and `build({ access })` takes any adapter of it.
 - `entity`: a collection backed by a hexok `Entity` instead of a schema.
 - A store per collection. One `build({ store })` serves every collection.
 - File uploads: a file field. An app stores files through its own storage port, and keeps their metadata in a collection. See [A method that takes a file](#a-method-that-takes-a-file).
