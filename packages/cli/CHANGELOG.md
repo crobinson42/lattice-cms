@@ -1,5 +1,19 @@
 # @latticecms/cli
 
+## 0.21.0
+
+### Minor Changes
+
+- [#82](https://github.com/crobinson42/lattice-cms/pull/82) [`4661f1c`](https://github.com/crobinson42/lattice-cms/commit/4661f1c95e89718c114ed1cc28518e008e359e58) Thanks [@crobinson42](https://github.com/crobinson42)! - **Breaking:** `.collection()`'s `operations` list must be one literal. A list typed `Action[]`, or chosen with a condition, is a compile error, because its type held operations the collection does not serve, and a client compiled calls that answered `404`. To migrate, write the list inline, or declare a shared one `as const satisfies readonly Action[]`.
+
+  `access` now takes `create`, `update` and `delete` whatever `operations` lists. Access says who may write by any path, and the list says what clients can call. A method that writes through a repo runs the write's rule with `ctx.access.scope(C, 'create', data)`, even when the collection exposes no generated `create`. That scope was `FORBIDDEN` before, because `access` could not name it. Nothing changes at runtime for an app that compiled before.
+
+### Patch Changes
+
+- Updated dependencies [[`4661f1c`](https://github.com/crobinson42/lattice-cms/commit/4661f1c95e89718c114ed1cc28518e008e359e58)]:
+  - @latticecms/core@0.23.0
+  - @latticecms/store-mongo@0.24.0
+
 ## 0.20.0
 
 ### Minor Changes
