@@ -1,5 +1,20 @@
 # @latticecms/core
 
+## 0.21.0
+
+### Minor Changes
+
+- [#78](https://github.com/crobinson42/lattice-cms/pull/78) [`8192e40`](https://github.com/crobinson42/lattice-cms/commit/8192e40bbd70696fe4cd180d1a40a9000fd5d39e) Thanks [@crobinson42](https://github.com/crobinson42)! - **Breaking:** core needs hexok 2.3.1, and `EventClassOf` is removed. hexok 2.3's `Event()` returns a named type, `EventClass<Token, Schema>`, which `EventClassOf` only aliased.
+
+  To migrate:
+
+  - Run `npm install hexok@^2.3.1` in each workspace that has it.
+  - Replace `EventClassOf<Token, Schema>` from `@latticecms/core` with `EventClass<Token, Schema>` from `hexok`.
+
+  `CollectionEvent` is now a hexok `EventClass`. An app's declarations shrink: in core's 17-collection fixture, a catalog of 85 events went from 466 KB to 57 KB.
+
+  store-mongo's hexok peer is `^2.3.1` too, matching core's. store-mongo and cli otherwise take the new core range and change nothing.
+
 ## 0.20.0
 
 ### Minor Changes
