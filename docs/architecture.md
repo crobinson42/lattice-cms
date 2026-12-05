@@ -699,7 +699,7 @@ Phase 0 needed one ts-pf fix, released in 0.5.2: client input is typed by the sc
 
 ## Repository and packages
 
-The repo copies hexok and ts-pf tooling: npm workspaces, Turbo, Biome, Changesets, Vitest, TypeScript 6 (CI also type-checks the built declarations and the crm on 5.9, which both apps use), Node 22+, ESM only, strict `tsconfig` with `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess`. Start with one package and add one only when a phase needs it.
+The repo copies hexok and ts-pf tooling: npm workspaces, Turbo, Biome, Changesets, Vitest, TypeScript 6 (CI also type-checks the built declarations and the crm on the oldest supported TypeScript, 5.9 today: [0058](decisions/0058-after-1-0-lattice-follows-semver.md)), Node 22+, ESM only, strict `tsconfig` with `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess`. Start with one package and add one only when a phase needs it.
 
 ```
 packages/

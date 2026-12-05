@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 strength: lock
 date: 2026-12-04
 revisit: An app needs a fix on an older major, or a major release comes more than about twice a year.
@@ -13,7 +13,8 @@ supersedes: 0039
 - **This takes effect when core and store-mongo publish 1.0.0.** Until then, [0039](0039-before-1-0-a-breaking-change-is-a-minor-release-with-a-migration.md) applies.
 - **What is public is what each README's "Stability" section lists.** A change to anything else is not breaking. Architecture's "Known limits" are not promises, so fixing one is a patch or a minor unless it changes something in "Stability".
 - **A breaking change is a major release.** A minor adds. A patch fixes.
-- **These are breaking:** a new generated operation, field or collection name that Lattice has not reserved; a change to data on disk that a 1.x release could not read; dropping a supported major of hexok, ts-pf, mongodb, Zod, `@hexok/logger` or `@opentelemetry/api`, or a TypeScript or Node version.
+- **These are breaking:** a new generated operation, field or collection name that Lattice has not reserved; a change to data on disk that a 1.x release could not read; dropping a supported major of hexok, ts-pf, mongodb, Zod, `@hexok/logger` or `@opentelemetry/api`.
+- **TypeScript and Node have support windows.** 1.x supports the TypeScript versions released in about the last two years, and the Node release lines in active or maintenance LTS. Dropping a TypeScript version that has aged out, or a Node line after its end of life (Node 22: April 2027), is a minor whose changeset starts with **Breaking**. CI type-checks the oldest and the newest supported TypeScript.
 - **These are minors:** a new error code (a switch over codes needs a default), a new reserved name put to use, and support for a new major of a dependency.
 - **Batch breaking changes.** Each waits as an issue with its migration note, and is written when its major is planned as a phase. One major ships at a time.
 - **The fix is still the refactor.** No shim ships to avoid a major.
@@ -31,3 +32,4 @@ Two apps will depend on 1.0 in production. Under 0039, an app chose when to take
 - **Write breaking changes on a long-lived branch.** It drifts from main. An issue with a migration note does not.
 - **A new error code is a major.** Every fix that needs a new refusal would wait for a major.
 - **Long-term support for each major.** One maintainer and two apps that upgrade with Lattice.
+- **Dropping a TypeScript or Node version is a major.** It ties 1.x to TypeScript 5.9 and Node 22 for its whole life, or forces a major for a toolchain bump that changes no Lattice API. A window, stated up front, tells apps when to upgrade.
